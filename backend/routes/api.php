@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\V1\BillingController;
 use App\Http\Controllers\Api\V1\ClientManagementController;
 use App\Http\Controllers\Api\V1\CompetitorAnalysisController;
 use App\Http\Controllers\Api\V1\LiveTrafficController;
+use App\Http\Controllers\Api\V1\LocalSeoController;
 use App\Http\Controllers\Api\V1\RankCheckerController;
 use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\WhiteLabelReportController;
@@ -302,6 +303,44 @@ Route::prefix('v1')->group(function () {
                 Route::get('/alerts', [KeywordIntelligenceController::class, 'alerts']);
                 Route::patch('/alerts/{alert}/read', [KeywordIntelligenceController::class, 'markAlertRead']);
                 Route::post('/alerts/read-all', [KeywordIntelligenceController::class, 'markAllAlertsRead']);
+            });
+
+            // Phase 10: Local SEO & Competitor Local Gap Intelligence System
+            Route::prefix('/websites/{website}/local-seo')->group(function () {
+                Route::get('/overview', [LocalSeoController::class, 'overview']);
+
+                Route::get('/profile', [LocalSeoController::class, 'getProfile']);
+                Route::put('/profile', [LocalSeoController::class, 'updateProfile'])->middleware('org.role:editor');
+                Route::post('/profile/sync-gbp', [LocalSeoController::class, 'syncGbp'])->middleware(['org.role:editor', 'throttle:20,1']);
+                Route::post('/profile/audit', [LocalSeoController::class, 'runSiteAudit'])->middleware(['org.role:editor', 'throttle:20,1']);
+
+                Route::get('/competitor-gaps', [LocalSeoController::class, 'listCompetitorGaps']);
+                Route::post('/competitor-gaps/analyze', [LocalSeoController::class, 'analyzeCompetitorGaps'])->middleware(['org.role:editor', 'throttle:15,1']);
+                Route::patch('/gaps/{gap}', [LocalSeoController::class, 'updateGapStatus'])->middleware('org.role:editor');
+                Route::post('/gaps/{gap}/push-action-plan', [LocalSeoController::class, 'pushGapToActionPlan'])->middleware('org.role:editor');
+                Route::post('/gaps/push-all-action-plan', [LocalSeoController::class, 'pushAllGapsToActionPlan'])->middleware('org.role:editor');
+                Route::post('/gaps/{gap}/send-content-studio', [LocalSeoController::class, 'sendGapToContentStudio'])->middleware('org.role:editor');
+
+                Route::get('/schema', [LocalSeoController::class, 'getSchema']);
+                Route::post('/schema/validate', [LocalSeoController::class, 'validateLiveSchema'])->middleware(['org.role:editor', 'throttle:20,1']);
+
+                Route::get('/geogrid', [LocalSeoController::class, 'listGeogridScans']);
+                Route::post('/geogrid/scan', [LocalSeoController::class, 'runGeogridScan'])->middleware(['org.role:editor', 'throttle:15,1']);
+
+                Route::get('/citations', [LocalSeoController::class, 'listCitations']);
+                Route::post('/citations', [LocalSeoController::class, 'storeCitation'])->middleware('org.role:editor');
+                Route::patch('/citations/{citation}', [LocalSeoController::class, 'updateCitation'])->middleware('org.role:editor');
+                Route::delete('/citations/{citation}', [LocalSeoController::class, 'destroyCitation'])->middleware('org.role:editor');
+
+                Route::get('/reviews', [LocalSeoController::class, 'listReviews']);
+                Route::post('/reviews', [LocalSeoController::class, 'storeReview'])->middleware('org.role:editor');
+                Route::post('/reviews/{review}/ai-reply', [LocalSeoController::class, 'generateReviewReply'])->middleware(['org.role:editor', 'throttle:20,1']);
+                Route::patch('/reviews/{review}', [LocalSeoController::class, 'updateReview'])->middleware('org.role:editor');
+                Route::delete('/reviews/{review}', [LocalSeoController::class, 'destroyReview'])->middleware('org.role:editor');
+
+                Route::get('/landing-pages', [LocalSeoController::class, 'listLandingPages']);
+                Route::post('/landing-pages/generate', [LocalSeoController::class, 'generateLandingPages'])->middleware('org.role:editor');
+                Route::post('/landing-pages/{landingPage}/send-content-studio', [LocalSeoController::class, 'sendLandingPageToStudio'])->middleware('org.role:editor');
             });
 
             // Phase 5: CMS Integrations and Safe SEO Execution

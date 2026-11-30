@@ -27,6 +27,7 @@ import { SeoActionPlanView } from '@/components/SeoActionPlanView';
 import { AuditOverviewView } from '@/components/AuditOverviewView';
 import { CompetitorAnalysisView } from '@/components/competitors/CompetitorAnalysisView';
 import { KeywordIntelligenceView } from '@/components/keywords/KeywordIntelligenceView';
+import { LocalSeoView } from '@/components/local-seo/LocalSeoView';
 import { ContentStudioView } from '@/components/ContentStudioView';
 import { RankCheckerView } from '@/components/RankCheckerView';
 import { ReportsCenterView } from '@/components/ReportsCenterView';
@@ -65,7 +66,7 @@ export default function DashboardPage() {
     const reason = params.get('reason');
     const websiteIdParam = params.get('website_id');
 
-    const validTabs = ['overview', 'websites', 'action_plan', 'audits', 'keyword_research', 'competitors', 'content', 'rank_checker', 'live_traffic', 'performance', 'reports', 'autopilot', 'team', 'settings', 'admin'];
+    const validTabs = ['overview', 'websites', 'action_plan', 'audits', 'keyword_research', 'local_seo', 'competitors', 'content', 'rank_checker', 'live_traffic', 'performance', 'reports', 'autopilot', 'team', 'settings', 'admin'];
     if (tab && validTabs.includes(tab)) {
       setActiveTab(tab);
     }
@@ -325,6 +326,15 @@ export default function DashboardPage() {
                 setPendingRankKeyword(kw);
                 setActiveTab('rank_checker');
               }}
+            />
+          )}
+
+          {/* SECTION 4A-2: LOCAL SEO & COMPETITOR LOCAL GAP INTELLIGENCE */}
+          {activeTab === 'local_seo' && (
+            <LocalSeoView
+              website={selectedWebsite}
+              onNavigateToActionPlan={() => setActiveTab('action_plan')}
+              onNavigateToContent={() => setActiveTab('content')}
             />
           )}
 

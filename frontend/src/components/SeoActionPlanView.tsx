@@ -613,6 +613,7 @@ export function SeoActionPlanView({
                 className="bg-zinc-900 border border-zinc-800 rounded-xl px-2.5 py-1.5 text-xs text-zinc-300 focus:outline-none"
               >
                 <option value="all">All Categories</option>
+                <option value="local_seo">Local SEO</option>
                 <option value="technical">Technical</option>
                 <option value="content">Content</option>
                 <option value="links">Links</option>
