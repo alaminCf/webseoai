@@ -250,9 +250,9 @@ class LocalCompetitorGapService
                     ],
                     [
                         'organization_id' => $website->organization_id,
-                        'business_name' => $rival->name ?: $rival->domain,
+                        'business_name' => mb_substr((string) ($rival->display_name ?: $rival->domain), 0, 250),
                         'website_url' => "https://{$rival->domain}",
-                        'city' => $city !== '' ? $city : null,
+                        'city' => $city !== '' ? mb_substr($city, 0, 115) : null,
                         'data_source' => 'tracked_competitor',
                         'last_analyzed_at' => now(),
                     ]
@@ -923,9 +923,17 @@ class LocalCompetitorGapService
 
     private function upsertGap(Website $website, string $gapKey, array $attrs): LocalSeoGap
     {
+        $gapKey = mb_substr($gapKey, 0, 115);
         $existing = LocalSeoGap::where('website_id', $website->id)
             ->where('gap_key', $gapKey)
             ->first();
+
+        if (isset($attrs['title'])) {
+            $attrs['title'] = mb_substr((string) $attrs['title'], 0, 250);
+        }
+        if (isset($attrs['expected_impact']) && $attrs['expected_impact'] !== null) {
+            $attrs['expected_impact'] = mb_substr((string) $attrs['expected_impact'], 0, 250);
+        }
 
         $payload = array_merge($attrs, [
             'organization_id' => $website->organization_id,

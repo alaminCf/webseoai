@@ -515,7 +515,7 @@ class LocalSeoSystemTest extends TestCase
         CompetitorDomain::create([
             'organization_id' => $this->org->id,
             'website_id' => $this->website->id,
-            'name' => 'caregiverservicebd.com',
+            'display_name' => 'caregiverservicebd.com',
             'domain' => 'caregiverservicebd.com',
             'is_active' => true,
         ]);

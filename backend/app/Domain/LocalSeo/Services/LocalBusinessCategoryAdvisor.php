@@ -526,31 +526,43 @@ class LocalBusinessCategoryAdvisor
             $parts[] = $c->domain;
             $parts[] = $c->primary_category;
         }
-        $trackedDomains = CompetitorDomain::where('website_id', $website->id)
-            ->where('is_active', true)
-            ->limit(6)
-            ->get(['name', 'domain']);
-        foreach ($trackedDomains as $td) {
-            $parts[] = $td->name;
-            $parts[] = $td->domain;
+        try {
+            $trackedDomains = CompetitorDomain::where('website_id', $website->id)
+                ->where('is_active', true)
+                ->limit(6)
+                ->get(['display_name', 'domain']);
+            foreach ($trackedDomains as $td) {
+                $parts[] = $td->display_name;
+                $parts[] = $td->domain;
+            }
+        } catch (Throwable) {
+            // Optional signal source
         }
 
         // Include top crawled page titles & GSC queries
-        $crawled = CrawledPage::where('website_id', $website->id)
-            ->where('status_code', 200)
-            ->limit(8)
-            ->get(['url', 'page_title']);
-        foreach ($crawled as $cp) {
-            $parts[] = $cp->page_title;
-            $parts[] = str_replace(['-', '_', '/'], ' ', (string) parse_url((string) $cp->url, PHP_URL_PATH));
+        try {
+            $crawled = CrawledPage::where('website_id', $website->id)
+                ->where('status_code', 200)
+                ->limit(8)
+                ->get(['url', 'page_title']);
+            foreach ($crawled as $cp) {
+                $parts[] = $cp->page_title;
+                $parts[] = str_replace(['-', '_', '/'], ' ', (string) parse_url((string) $cp->url, PHP_URL_PATH));
+            }
+        } catch (Throwable) {
+            // Optional signal source
         }
 
-        $topQueries = SearchPerformanceRecord::where('website_id', $website->id)
-            ->orderByDesc('impressions')
-            ->limit(10)
-            ->pluck('query');
-        foreach ($topQueries as $q) {
-            $parts[] = $q;
+        try {
+            $topQueries = SearchPerformanceRecord::where('website_id', $website->id)
+                ->orderByDesc('impressions')
+                ->limit(10)
+                ->pluck('query');
+            foreach ($topQueries as $q) {
+                $parts[] = $q;
+            }
+        } catch (Throwable) {
+            // Optional signal source
         }
 
         $joined = strtolower(implode(' ', array_filter($parts, fn ($v) => is_string($v) && trim($v) !== '')));
@@ -585,7 +597,7 @@ class LocalBusinessCategoryAdvisor
         ?int $userId
     ): ?array {
         try {
-            $ai = app(AiManager::class);
+            $ai = new AiManager(null, $website->organization, $website, $userId);
             $snippet = mb_substr(preg_replace('/\s+/', ' ', $corpus) ?? '', 0, 1200);
             $compStr = !empty($competitorTopCategories)
                 ? json_encode($competitorTopCategories)
@@ -598,16 +610,10 @@ class LocalBusinessCategoryAdvisor
                 'local_seo_business_context'
             );
 
-            $res = $ai->chat($systemPrompt, $userPrompt, [
-                'organization_id' => $website->organization_id,
-                'website_id' => $website->id,
-                'user_id' => $userId,
-                'feature' => 'local_seo_category_advisor',
+            $raw = trim($ai->generateText($systemPrompt, $userPrompt, 'local_seo_category_advisor', [
                 'temperature' => 0.2,
                 'max_tokens' => 350,
-            ]);
-
-            $raw = trim((string) ($res['content'] ?? ''));
+            ]));
             if (preg_match('/\{.*\}/s', $raw, $m)) {
                 $decoded = json_decode($m[0], true);
                 if (is_array($decoded) && !empty($decoded['primary_category'])) {
