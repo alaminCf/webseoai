@@ -381,10 +381,45 @@ export function CoreWebVitalsTab({
               </button>
             </div>
 
-            {activeAudit.data_source !== 'pagespeed_insights_v5' && typeof activeAudit.diagnostics?.note === 'string' && (
-              <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{activeAudit.diagnostics.note}</span>
+            {activeAudit.data_source !== 'pagespeed_insights_v5' && (
+              <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs text-amber-200 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-semibold text-amber-300">
+                      {typeof activeAudit.diagnostics?.psi_error === 'string'
+                        ? activeAudit.diagnostics.psi_error
+                        : 'PageSpeed Insights API was unavailable; showing real live HTML speed diagnostics.'}
+                    </div>
+                    <div className="text-[11px] text-amber-200/80">
+                      To unlock full Lighthouse Performance, SEO, LCP, INP, CLS &amp; CrUX scores, add a <strong>100% FREE</strong> Google PageSpeed API key (25,000 queries/day) in <strong>Admin Panel → API Key Pool → Google PageSpeed Insights</strong>.
+                    </div>
+                  </div>
+                </div>
+                {activeAudit.diagnostics && typeof activeAudit.diagnostics.html_size_kb === 'number' && (
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 text-[11px]">
+                    <div className="p-2 rounded-lg bg-zinc-950/80 border border-zinc-800">
+                      <span className="text-zinc-500 block">HTML Size</span>
+                      <span className="font-mono font-bold text-zinc-100">{String(activeAudit.diagnostics.html_size_kb)} KB</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-zinc-950/80 border border-zinc-800">
+                      <span className="text-zinc-500 block">Blocking &lt;head&gt; JS</span>
+                      <span className="font-mono font-bold text-zinc-100">{String(activeAudit.diagnostics.blocking_head_scripts ?? 0)}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-zinc-950/80 border border-zinc-800">
+                      <span className="text-zinc-500 block">Stylesheets</span>
+                      <span className="font-mono font-bold text-zinc-100">{String(activeAudit.diagnostics.stylesheets_count ?? 0)}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-zinc-950/80 border border-zinc-800">
+                      <span className="text-zinc-500 block">Imgs Missing Size</span>
+                      <span className="font-mono font-bold text-zinc-100">{String(activeAudit.diagnostics.images_missing_dimensions ?? 0)}</span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-zinc-950/80 border border-zinc-800">
+                      <span className="text-zinc-500 block">Mobile Viewport</span>
+                      <span className="font-mono font-bold text-emerald-400">{activeAudit.diagnostics.has_viewport ? 'Yes' : 'Missing'}</span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

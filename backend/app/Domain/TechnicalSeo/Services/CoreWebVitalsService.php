@@ -4,6 +4,7 @@ namespace App\Domain\TechnicalSeo\Services;
 
 use App\Domain\Crawler\UrlSecurityValidator;
 use App\Models\AiRecommendation;
+use App\Models\PlatformApiKey;
 use App\Models\TechCwvAudit;
 use App\Models\Website;
 use Illuminate\Support\Facades\Cache;
@@ -218,18 +219,57 @@ class CoreWebVitalsService
         return $rec;
     }
 
+    public static function resolveApiKey(): array
+    {
+        try {
+            $dbRow = PlatformApiKey::where('provider', 'pagespeed')
+                ->where('status', PlatformApiKey::STATUS_ACTIVE)
+                ->orderBy('priority')
+                ->orderBy('id')
+                ->first();
+            if ($dbRow) {
+                $decrypted = $dbRow->getDecryptedKey();
+                if ($decrypted !== '') {
+                    return ['key' => $decrypted, 'source' => 'admin_panel', 'model' => $dbRow];
+                }
+            }
+        } catch (Throwable) {
+            // Fall back to env config
+        }
+
+        $envKey = trim((string) (config('services.pagespeed.api_key') ?? env('PAGESPEED_API_KEY', '')));
+        if ($envKey !== '') {
+            return ['key' => $envKey, 'source' => 'env', 'model' => null];
+        }
+
+        return ['key' => '', 'source' => 'none', 'model' => null];
+    }
+
+    public function verifyApiKey(string $apiKey): array
+    {
+        try {
+            $query = http_build_query([
+                'url' => 'https://example.com',
+                'strategy' => 'desktop',
+                'category' => 'performance',
+                'key' => trim($apiKey),
+            ]);
+            $res = Http::timeout(25)->get(self::PSI_ENDPOINT . '?' . $query);
+            if ($res->successful() && is_array($res->json('lighthouseResult'))) {
+                return ['valid' => true];
+            }
+            $msg = trim((string) ($res->json('error.message') ?? "HTTP {$res->status()}"));
+            return ['valid' => false, 'error' => "Google PageSpeed API rejected this key: {$msg}"];
+        } catch (Throwable $e) {
+            return ['valid' => false, 'error' => $e->getMessage()];
+        }
+    }
+
     private function fetchPageSpeedInsights(string $url, string $strategy): array
     {
         try {
-            $params = [
-                'url' => $url,
-                'strategy' => $strategy,
-                'category' => ['performance', 'seo', 'accessibility', 'best-practices'],
-            ];
-            $apiKey = trim((string) (config('services.pagespeed.api_key') ?? env('PAGESPEED_API_KEY', '')));
-            if ($apiKey !== '') {
-                $params['key'] = $apiKey;
-            }
+            $resolved = self::resolveApiKey();
+            $apiKey = $resolved['key'];
 
             // Build query string supporting repeated `category=` parameters required by PSI v5
             $queryParts = [
@@ -244,10 +284,20 @@ class CoreWebVitalsService
                 $queryParts[] = 'key=' . urlencode($apiKey);
             }
 
-            $res = Http::timeout(25)->get(self::PSI_ENDPOINT . '?' . implode('&', $queryParts));
+            $res = Http::timeout(50)->get(self::PSI_ENDPOINT . '?' . implode('&', $queryParts));
             if (!$res->successful()) {
                 $errMsg = trim((string) ($res->json('error.message') ?? "HTTP {$res->status()}"));
+                if ($res->status() === 429 && $apiKey === '') {
+                    return $this->unavailablePayload('Google PageSpeed Insights requires a FREE API key (Google keyless daily quota is 0). Add your free key (25,000/day) in Admin Panel → API Key Pool → Google PageSpeed Insights.');
+                }
                 return $this->unavailablePayload("PageSpeed Insights API returned {$errMsg}");
+            }
+
+            if ($resolved['model'] instanceof PlatformApiKey) {
+                try {
+                    $resolved['model']->recordUsage(1);
+                } catch (Throwable) {
+                }
             }
 
             $json = $res->json() ?? [];

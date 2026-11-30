@@ -386,6 +386,90 @@ class AdminController extends Controller
     }
 
     /**
+     * Get platform-wide Google PageSpeed Insights v5 API key status (FREE — 25,000 queries/day).
+     */
+    public function getPageSpeed(): JsonResponse
+    {
+        $resolved = \App\Domain\TechnicalSeo\Services\CoreWebVitalsService::resolveApiKey();
+        $dbRow = PlatformApiKey::where('provider', 'pagespeed')
+            ->where('status', PlatformApiKey::STATUS_ACTIVE)
+            ->orderBy('priority')
+            ->orderBy('id')
+            ->first();
+
+        return $this->success([
+            'configured' => $resolved['key'] !== '',
+            'source' => $resolved['source'],
+            'key_hint' => $dbRow?->key_hint ?: ($resolved['source'] === 'env' ? 'ENV (PAGESPEED_API_KEY)' : null),
+            'total_requests' => $dbRow?->total_requests ?? 0,
+            'updated_at' => $dbRow?->updated_at?->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Live-verify and save encrypted Google PageSpeed Insights v5 API key.
+     */
+    public function savePageSpeed(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'api_key' => ['required', 'string', 'min:15', 'max:255'],
+            'skip_verify' => ['nullable', 'boolean'],
+        ]);
+
+        $rawKey = trim($validated['api_key']);
+        if (empty($validated['skip_verify'])) {
+            $cwv = new \App\Domain\TechnicalSeo\Services\CoreWebVitalsService();
+            $check = $cwv->verifyApiKey($rawKey);
+            if (!($check['valid'] ?? false)) {
+                return $this->error(
+                    $check['error'] ?? 'Could not verify Google PageSpeed Insights API key.',
+                    'PAGESPEED_KEY_INVALID',
+                    null,
+                    422
+                );
+            }
+        }
+
+        PlatformApiKey::where('provider', 'pagespeed')->delete();
+
+        $hint = substr($rawKey, 0, 6) . '••••' . substr($rawKey, -4);
+        $key = PlatformApiKey::create([
+            'provider' => 'pagespeed',
+            'label' => 'Google PageSpeed Insights v5 (Free)',
+            'encrypted_key' => PlatformApiKey::encryptKey($rawKey),
+            'key_hint' => $hint,
+            'priority' => 1,
+            'status' => PlatformApiKey::STATUS_ACTIVE,
+            'monthly_limit' => 750000,
+            'credits_used' => 0,
+            'total_requests' => 0,
+            'created_by_user_id' => $request->user()->id,
+        ]);
+
+        return $this->success([
+            'message' => 'Google PageSpeed Insights API key verified and activated across all workspaces (Live Lighthouse & Core Web Vitals unlocked)!',
+            'configured' => true,
+            'source' => 'admin_panel',
+            'key_hint' => $hint,
+            'key_id' => $key->id,
+        ], null, 201);
+    }
+
+    /**
+     * Disconnect Admin Panel Google PageSpeed Insights API key.
+     */
+    public function deletePageSpeed(): JsonResponse
+    {
+        PlatformApiKey::where('provider', 'pagespeed')->delete();
+        $resolved = \App\Domain\TechnicalSeo\Services\CoreWebVitalsService::resolveApiKey();
+
+        return $this->success([
+            'message' => 'Google PageSpeed Insights key disconnected.',
+            'configured' => $resolved['key'] !== '',
+        ]);
+    }
+
+    /**
      * Get all platform settings (plan quotas, smart cache config, registration controls).
      */
     public function getSettings(): JsonResponse

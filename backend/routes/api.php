@@ -113,6 +113,10 @@ Route::prefix('v1')->group(function () {
             Route::post('/dataforseo', [AdminController::class, 'saveDataForSeo']);
             Route::delete('/dataforseo', [AdminController::class, 'deleteDataForSeo']);
 
+            Route::get('/pagespeed', [AdminController::class, 'getPageSpeed']);
+            Route::post('/pagespeed', [AdminController::class, 'savePageSpeed']);
+            Route::delete('/pagespeed', [AdminController::class, 'deletePageSpeed']);
+
             // Platform Settings (Quotas, Smart Cache TTL, Default Depth, Registration)
             Route::get('/settings', [AdminController::class, 'getSettings']);
             Route::put('/settings', [AdminController::class, 'updateSettings']);

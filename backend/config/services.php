@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'pagespeed' => [
+        'api_key' => env('PAGESPEED_API_KEY', env('GOOGLE_PAGESPEED_API_KEY')),
+    ],
+
 ];
