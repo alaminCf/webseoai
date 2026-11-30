@@ -314,8 +314,8 @@ export function ReportsCenterView({ website }: ReportsCenterViewProps) {
         filenamePrefix: 'full-seo-report',
       });
       toast.success(`Executive PDF downloaded: ${filename}`);
-    } catch {
-      toast.error('Could not generate PDF file.');
+    } catch (err) {
+      toast.error(err instanceof Error ? `PDF Error: ${err.message}` : 'Could not generate PDF file.');
     } finally {
       setDownloadingKey(null);
     }
@@ -345,8 +345,8 @@ export function ReportsCenterView({ website }: ReportsCenterViewProps) {
         filenamePrefix: sectionKey.replace(/_/g, '-'),
       });
       toast.success(`Downloaded PDF: ${filename}`);
-    } catch {
-      toast.error('Could not generate section PDF.');
+    } catch (err) {
+      toast.error(err instanceof Error ? `Section PDF Error: ${err.message}` : 'Could not generate section PDF.');
     } finally {
       setDownloadingKey(null);
     }

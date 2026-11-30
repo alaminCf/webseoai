@@ -34,14 +34,19 @@ class ReportController extends Controller
 
         $bundle = $this->reportService->buildBundle($website, $range, $sections);
 
-        AuditLog::record(
-            $org->id,
-            $request->user()->id,
-            'report.bundle_generated',
-            $website,
-            null,
-            ['report_id' => $bundle['report_id'], 'range' => $bundle['range']]
-        );
+        try {
+            AuditLog::record(
+                $org->id,
+                $request->user()?->id,
+                'report.bundle_generated',
+                $website,
+                null,
+                ['report_id' => $bundle['report_id'], 'range' => $bundle['range']],
+                $request
+            );
+        } catch (\Throwable) {
+            // Audit log write failure must never block report generation
+        }
 
         return $this->success($bundle);
     }
@@ -58,14 +63,19 @@ class ReportController extends Controller
 
         $export = $this->reportService->buildCsvExport($website, $dataset, $range);
 
-        AuditLog::record(
-            $org->id,
-            $request->user()->id,
-            'report.csv_exported',
-            $website,
-            null,
-            ['dataset' => $dataset, 'range' => $range, 'rows' => $export['rows_count']]
-        );
+        try {
+            AuditLog::record(
+                $org->id,
+                $request->user()?->id,
+                'report.csv_exported',
+                $website,
+                null,
+                ['dataset' => $dataset, 'range' => $range, 'rows' => $export['rows_count']],
+                $request
+            );
+        } catch (\Throwable) {
+            // Audit log write failure must never block CSV export
+        }
 
         return response($export['csv'], 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',

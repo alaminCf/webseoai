@@ -190,7 +190,11 @@ class ReportExportTest extends TestCase
             'country' => 'SG',
             'language' => 'en',
             'gap_type' => 'missing',
-            'competitor_positions' => ['mrhandyman.sg' => 4],
+            // Production KeywordGapService stores nested ['position' => int, 'url' => ?string] maps
+            'competitor_positions' => [
+                'mrhandyman.sg' => ['position' => 4, 'url' => 'https://mrhandyman.sg/water-heater'],
+                'sgplumber.com' => ['position' => 9, 'url' => null],
+            ],
             'opportunity_score' => 88.0,
             'data_source' => 'serper',
             'last_updated_at' => now(),
@@ -258,7 +262,8 @@ class ReportExportTest extends TestCase
             ->assertJsonPath('data.executive_summary.content_articles_count', 1)
             ->assertJsonPath('data.site_audit.issues.0.issue_type', 'missing_meta_description')
             ->assertJsonPath('data.rank_checker.checks.0.target_position', 7)
-            ->assertJsonPath('data.competitors.keyword_gaps.0.keyword', 'water heater installation singapore');
+            ->assertJsonPath('data.competitors.keyword_gaps.0.keyword', 'water heater installation singapore')
+            ->assertJsonPath('data.competitors.keyword_gaps.0.competitor_positions_text', 'mrhandyman.sg: #4, sgplumber.com: #9');
 
         // 2. CSV downloads stream valid UTF-8 BOM CSV across datasets
         foreach (['full_summary', 'audit_issues', 'crawled_pages', 'action_plan', 'gsc_queries', 'rank_checker', 'competitors', 'keyword_gap', 'live_traffic', 'content_studio'] as $dataset) {

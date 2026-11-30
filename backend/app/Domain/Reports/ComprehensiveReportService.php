@@ -21,6 +21,7 @@ use App\Models\Website;
 use App\Models\WebsiteIntegration;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -75,14 +76,36 @@ class ComprehensiveReportService
         $branding = $org ? $org->getWhiteLabelSettings() : [];
         $clientWorkspace = $website->clientWorkspace;
 
-        // Gather all requested datasets
-        $auditData = $this->collectSiteAudit($website);
-        $actionPlanData = $this->collectActionPlan($website);
-        $gscData = $this->collectSearchConsole($website, $since);
-        $rankData = $this->collectRankChecker($website);
-        $competitorData = $this->collectCompetitors($website);
-        $trafficData = $this->collectTraffic($website, $range);
-        $contentData = $this->collectContentStudio($website);
+        // Gather all requested datasets with per-module fault isolation so one malformed row never crashes reports
+        $auditData = $this->safeCollect('site_audit', fn () => $this->collectSiteAudit($website), [
+            'audit_run_id' => null, 'audited_at' => null, 'overall_score' => null, 'technical_score' => null,
+            'content_score' => null, 'link_score' => null, 'indexing_score' => null, 'pages_crawled' => 0,
+            'counts' => ['total_open' => 0, 'critical' => 0, 'warning' => 0, 'info' => 0],
+            'issues' => [], 'crawled_pages' => [],
+        ]);
+        $actionPlanData = $this->safeCollect('action_plan', fn () => $this->collectActionPlan($website), [
+            'counts' => ['total' => 0, 'applied' => 0, 'pending' => 0, 'dismissed' => 0],
+            'items' => [],
+        ]);
+        $gscData = $this->safeCollect('search_console', fn () => $this->collectSearchConsole($website, $since), [
+            'summary' => ['clicks' => 0, 'impressions' => 0, 'ctr' => 0.0, 'avg_position' => 0.0],
+            'queries' => [], 'pages' => [], 'opportunities' => [],
+        ]);
+        $rankData = $this->safeCollect('rank_checker', fn () => $this->collectRankChecker($website), [
+            'summary' => ['total_checks' => 0, 'ranked_count' => 0, 'in_top_3' => 0, 'in_top_10' => 0, 'in_top_50' => 0, 'avg_position' => null],
+            'checks' => [],
+        ]);
+        $competitorData = $this->safeCollect('competitors', fn () => $this->collectCompetitors($website), [
+            'competitors' => [], 'keyword_gaps' => [], 'content_gaps' => [],
+        ]);
+        $trafficData = $this->safeCollect('live_traffic', fn () => $this->collectTraffic($website, $range), [
+            'source' => '1st-Party Live Tracker',
+            'summary' => ['active_visitors_now' => 0, 'unique_visitors' => 0, 'pageviews' => 0, 'top_country' => null],
+            'countries' => [], 'regions' => [], 'top_pages' => [], 'sources' => [], 'devices' => [],
+        ]);
+        $contentData = $this->safeCollect('content_studio', fn () => $this->collectContentStudio($website), [
+            'articles' => [], 'briefs' => [],
+        ]);
 
         $executiveSummary = [
             'overall_health_score' => $auditData['overall_score'],
@@ -747,7 +770,7 @@ class ComprehensiveReportService
                 'results_returned' => count($organic),
                 'gsc_avg_position' => $gscComp['gsc_avg_position'] ?? null,
                 'in_local_pack' => $inLocal,
-                'serp_features' => is_array($s->serp_features) ? $s->serp_features : [],
+                'serp_features' => $this->flattenScalarStrings($s->serp_features),
                 'captured_at' => $s->captured_at?->toIso8601String() ?? '',
             ];
         })->values();
@@ -790,7 +813,7 @@ class ComprehensiveReportService
                     'indexed_pages' => $snap?->indexed_pages_count ?? ($sig['sitemap_urls_count'] ?? null),
                     'organic_traffic_estimate' => $snap?->organic_traffic_estimate,
                     'referring_domains_count' => $snap?->referring_domains_count,
-                    'schema_types' => is_array($sig['structured_data_types'] ?? null) ? $sig['structured_data_types'] : [],
+                    'schema_types' => $this->flattenScalarStrings($sig['structured_data_types'] ?? []),
                     'last_analyzed_at' => $c->last_analyzed_at?->toIso8601String() ?? $snap?->captured_at?->toIso8601String(),
                 ];
             })->values()->toArray();
@@ -802,8 +825,15 @@ class ComprehensiveReportService
             ->map(function (CompetitorKeyword $k) {
                 $positions = is_array($k->competitor_positions) ? $k->competitor_positions : [];
                 $posParts = [];
-                foreach ($positions as $dom => $pos) {
-                    $posParts[] = "{$dom}: #{$pos}";
+                foreach ($positions as $dom => $posVal) {
+                    if (is_array($posVal)) {
+                        $rankNum = $posVal['position'] ?? $posVal['rank'] ?? null;
+                        if ($rankNum !== null && is_scalar($rankNum) && $rankNum !== '') {
+                            $posParts[] = "{$dom}: #{$rankNum}";
+                        }
+                    } elseif (is_scalar($posVal) && $posVal !== '') {
+                        $posParts[] = "{$dom}: #{$posVal}";
+                    }
                 }
                 return [
                     'keyword' => (string) $k->keyword,
@@ -1036,5 +1066,48 @@ class ComprehensiveReportService
         fclose($stream);
 
         return $content === false ? '' : $content;
+    }
+
+    /**
+     * Execute a single report sub-collector safely so one module error never breaks the entire report.
+     */
+    private function safeCollect(string $module, callable $collector, array $fallback): array
+    {
+        try {
+            return $collector();
+        } catch (Throwable $e) {
+            Log::warning("ComprehensiveReportService: {$module} collector failed", [
+                'error' => $e->getMessage(),
+                'file' => $e->getFile() . ':' . $e->getLine(),
+            ]);
+            return $fallback;
+        }
+    }
+
+    /**
+     * Convert mixed array values safely into flat scalar strings for CSV/JSON serialization.
+     *
+     * @return string[]
+     */
+    private function flattenScalarStrings(mixed $items): array
+    {
+        if (!is_array($items)) {
+            return [];
+        }
+        $out = [];
+        foreach ($items as $item) {
+            if (is_scalar($item)) {
+                $str = trim((string) $item);
+                if ($str !== '') {
+                    $out[] = $str;
+                }
+            } elseif (is_array($item)) {
+                $label = $item['type'] ?? $item['name'] ?? $item['label'] ?? null;
+                if (is_scalar($label) && trim((string) $label) !== '') {
+                    $out[] = trim((string) $label);
+                }
+            }
+        }
+        return array_values(array_unique($out));
     }
 }
