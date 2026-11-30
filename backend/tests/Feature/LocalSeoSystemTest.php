@@ -423,7 +423,6 @@ class LocalSeoSystemTest extends TestCase
             'status_code' => 200,
             'page_title' => 'Home Nursing in Banani | CareMate BD',
             'word_count' => 850,
-            'crawled_at' => now(),
         ]);
 
         // Generate 2x2 matrix -> 1 covered (Home Nursing + Banani), 1 weak (Physiotherapy + Banani), 2 missing (Gulshan)

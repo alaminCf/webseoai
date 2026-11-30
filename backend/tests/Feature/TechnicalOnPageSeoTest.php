@@ -233,7 +233,6 @@ class TechnicalOnPageSeoTest extends TestCase
             'depth' => 0,
             'word_count' => 900,
             'internal_links' => ['https://carematebd.com/services'],
-            'crawled_at' => now(),
         ]);
 
         CrawledPage::create([
@@ -248,7 +247,6 @@ class TechnicalOnPageSeoTest extends TestCase
             'depth' => 2,
             'word_count' => 750,
             'internal_links' => [],
-            'crawled_at' => now(),
         ]);
 
         $scanRes = $this->actingAs($this->user)

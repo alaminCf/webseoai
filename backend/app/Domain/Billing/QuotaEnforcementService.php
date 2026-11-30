@@ -166,7 +166,7 @@ class QuotaEnforcementService
         // 2. Crawled pages this month
         $crawledPagesThisMonth = CrawledPage::whereHas('crawlJob.website', function ($q) use ($org) {
             $q->where('organization_id', $org->id);
-        })->where('crawled_at', '>=', $startOfMonth)->count();
+        })->where('created_at', '>=', $startOfMonth)->count();
 
         // 3. AI Tokens used this month
         $tokensUsedThisMonth = (int) AiUsageLog::where('organization_id', $org->id)

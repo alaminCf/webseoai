@@ -43,7 +43,7 @@ class InternalLinkingAndSchemaService
     {
         $pages = CrawledPage::where('website_id', $website->id)
             ->where('status_code', 200)
-            ->orderByDesc('crawled_at')
+            ->orderByDesc('id')
             ->limit(250)
             ->get([
                 'id', 'url', 'page_title', 'h1_tags', 'in_degree', 'depth',
@@ -79,10 +79,14 @@ class InternalLinkingAndSchemaService
             $tokens = $this->extractTopicTokens(($p->page_title ?? '') . ' ' . $h1Text . ' ' . $pathText);
 
             $outgoing = [];
+            $siteOrigin = rtrim(strtolower((string) ($website->target_url ?: "https://{$website->domain}")), '/');
             if (is_array($p->internal_links)) {
                 foreach ($p->internal_links as $lnk) {
-                    $href = is_array($lnk) ? ($lnk['url'] ?? $lnk['href'] ?? '') : (string) $lnk;
+                    $href = trim(is_array($lnk) ? (string) ($lnk['url'] ?? $lnk['href'] ?? '') : (string) $lnk);
                     if ($href !== '') {
+                        if (str_starts_with($href, '/')) {
+                            $href = $siteOrigin . $href;
+                        }
                         $outgoing[rtrim(strtolower($href), '/')] = true;
                     }
                 }
@@ -174,9 +178,9 @@ class InternalLinkingAndSchemaService
                 'target_url' => $cand['target']->url,
                 'target_title' => $cand['target']->page_title ? mb_substr((string) $cand['target']->page_title, 0, 250) : null,
                 'pair_hash' => $pairHash,
-                'target_in_degree' => $cand['target_in_degree'],
+                'target_in_degree' => min(32767, max(0, (int) $cand['target_in_degree'])),
                 'suggested_anchor' => mb_substr($cand['anchor'], 0, 250),
-                'relevance_score' => $cand['score'],
+                'relevance_score' => round(min(999.99, max(0, (float) $cand['score'])), 2),
                 'priority' => $cand['priority'],
                 'reason' => $cand['reason'],
                 'insertion_guidance' => $cand['guidance'],
