@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\SpeedOptimizer\Services\SpeedAutoOptimizerService;
 use App\Domain\SpeedOptimizer\Services\SpeedOptimizationEngineService;
 use App\Domain\TechnicalSeo\Services\CoreWebVitalsService;
 use App\Http\Controllers\Controller;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
+use App\Models\SpeedOptimizationExecution;
 use App\Models\SpeedOptimizationTask;
 use App\Models\SpeedTestRun;
 use App\Models\Website;
@@ -19,8 +21,10 @@ class SpeedOptimizerController extends Controller
 {
     use ApiResponseTrait;
 
-    public function __construct(private SpeedOptimizationEngineService $speedService)
-    {
+    public function __construct(
+        private SpeedOptimizationEngineService $speedService,
+        private SpeedAutoOptimizerService $autoOptimizer
+    ) {
     }
 
     public function overview(Request $request, Website $website): JsonResponse
@@ -139,6 +143,106 @@ class SpeedOptimizerController extends Controller
         return response($csv, 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',
             'Content-Disposition' => "attachment; filename=\"speed-report-{$safeDomain}-{$run->id}.csv\"",
+        ]);
+    }
+
+    /**
+     * Live In-Platform Auto-Optimize: status of all connected remote channels + execution history.
+     */
+    public function autoOptimizeStatus(Request $request, Website $website): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+        return $this->success($this->autoOptimizer->getStatus($website));
+    }
+
+    public function connectCloudflare(Request $request, Website $website): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+        $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+
+        $validated = $request->validate([
+            'api_token' => ['required', 'string', 'min:10', 'max:255'],
+            'zone_id' => ['required', 'string', 'min:10', 'max:120'],
+            'skip_verify' => ['nullable', 'boolean'],
+        ]);
+
+        $res = $this->autoOptimizer->connectCloudflare(
+            $website,
+            $validated['api_token'],
+            $validated['zone_id'],
+            (bool) ($validated['skip_verify'] ?? false)
+        );
+
+        if (!($res['connected'] ?? false)) {
+            return $this->error($res['error'] ?? 'Cloudflare verification failed.', 'CLOUDFLARE_INVALID', null, 422);
+        }
+
+        return $this->success($res, null, 201);
+    }
+
+    public function disconnectCloudflare(Request $request, Website $website): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+        $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+
+        $this->autoOptimizer->disconnectCloudflare($website);
+        return $this->success(['disconnected' => true]);
+    }
+
+    public function executeAutoOptimize(Request $request, Website $website): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+        $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+
+        $validated = $request->validate([
+            'speed_test_run_id' => ['nullable', 'integer'],
+            'channels' => ['nullable', 'array'],
+            'channels.*' => ['string', Rule::in(['wordpress_rest', 'shopify_theme', 'cloudflare_cdn', 'custom_webhook', 'hosted_speed_script'])],
+            'preload_lcp' => ['nullable', 'boolean'],
+            'lcp_preload_url' => ['nullable', 'string', 'max:500'],
+            'preconnect_origins' => ['nullable', 'array', 'max:6'],
+            'preconnect_origins.*' => ['string', 'max:250'],
+            'lazy_load_images' => ['nullable', 'boolean'],
+            'lazy_load_iframes' => ['nullable', 'boolean'],
+            'async_decode_images' => ['nullable', 'boolean'],
+            'cf_brotli' => ['nullable', 'boolean'],
+            'cf_early_hints' => ['nullable', 'boolean'],
+            'cf_http3' => ['nullable', 'boolean'],
+            'cf_0rtt' => ['nullable', 'boolean'],
+            'cf_browser_cache_ttl' => ['nullable', 'integer', 'min:0', 'max:31536000'],
+            'cf_purge_cache' => ['nullable', 'boolean'],
+        ]);
+
+        $res = $this->autoOptimizer->executeLiveOptimizations(
+            $website,
+            $validated,
+            $validated['speed_test_run_id'] ?? null,
+            $request->user()?->id
+        );
+
+        return $this->success($res, null, 201);
+    }
+
+    public function rollbackExecution(Request $request, Website $website, SpeedOptimizationExecution $execution): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+        $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+        $this->ensureBelongsToWebsite($execution->website_id, $website->id);
+
+        $updated = $this->autoOptimizer->rollbackExecution($website, $execution);
+        return $this->success($updated);
+    }
+
+    /**
+     * Public CORS-safe live Speed Boost runtime script served to user websites.
+     */
+    public function publicSpeedBoostScript(string $token): Response
+    {
+        $js = $this->autoOptimizer->renderPublicSpeedScript($token);
+        return response($js, 200, [
+            'Content-Type' => 'application/javascript; charset=UTF-8',
+            'Cache-Control' => 'public, max-age=300',
+            'Access-Control-Allow-Origin' => '*',
         ]);
     }
 

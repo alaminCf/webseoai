@@ -178,10 +178,10 @@ export function SpeedReportTab({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => onSwitchTab('kit')}
+            onClick={() => onSwitchTab('auto_optimize')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
           >
-            <Zap className="w-3.5 h-3.5" /> Open 1-Click Optimization Kit
+            <Zap className="w-3.5 h-3.5" /> Live Auto-Optimize Website
           </button>
           <button
             onClick={handleDownloadCsv}

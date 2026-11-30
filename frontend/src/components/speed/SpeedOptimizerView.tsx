@@ -12,12 +12,14 @@ import {
   Layers,
   History,
   CheckCircle2,
+  Rocket,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import { Website } from '@/types';
 import { SpeedOverviewData, SpeedTestRun } from './types';
 import { SpeedReportTab, SpeedIssuesTab } from './SpeedReportAndIssuesTabs';
+import { LiveAutoOptimizeTab } from './LiveAutoOptimizeTab';
 import {
   OptimizationKitTab,
   ImageCompressorTab,
@@ -32,8 +34,9 @@ interface SpeedOptimizerViewProps {
 
 const TABS = [
   { id: 'report', label: 'Speed Report (Mobile + Web)', icon: FileBarChart2 },
+  { id: 'auto_optimize', label: 'Live Auto-Optimize', icon: Rocket },
   { id: 'issues', label: 'Issues & Fix Playbooks', icon: AlertTriangle },
-  { id: 'kit', label: '1-Click Optimization Kit', icon: Zap },
+  { id: 'kit', label: 'Code & Plugin Kit', icon: Zap },
   { id: 'compressor', label: 'Image Compressor (WebP)', icon: ImageIcon },
   { id: 'assets', label: 'Asset & 3rd-Party Audit', icon: Layers },
   { id: 'history', label: 'Before / After History', icon: History },
@@ -224,6 +227,18 @@ export function SpeedOptimizerView({ website, onNavigateToActionPlan }: SpeedOpt
           run={activeRun}
           overview={overview}
           onSwitchTab={setActiveTab}
+        />
+      )}
+
+      {activeTab === 'auto_optimize' && (
+        <LiveAutoOptimizeTab
+          website={website}
+          activeRun={activeRun}
+          onAfterOptimize={loadData}
+          onRetestSpeed={() => {
+            setActiveTab('report');
+            handleRunSpeedTest({ preventDefault: () => {} } as React.FormEvent);
+          }}
         />
       )}
 

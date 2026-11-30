@@ -75,6 +75,7 @@ Route::prefix('v1')->group(function () {
 
     // Public Real-Time Traffic Tracker Script & Beacon Ingestion (CORS-proof, token-scoped)
     Route::get('/t/{token}.js', [LiveTrafficController::class, 'script']);
+    Route::get('/public/speed-boost/{token}.js', [SpeedOptimizerController::class, 'publicSpeedBoostScript']);
     Route::get('/t/p.gif', [LiveTrafficController::class, 'pixel'])->middleware('throttle:120,1');
     Route::options('/t/collect', [LiveTrafficController::class, 'preflight']);
     Route::post('/t/collect', [LiveTrafficController::class, 'collect'])->middleware('throttle:120,1');
@@ -386,6 +387,12 @@ Route::prefix('v1')->group(function () {
                 Route::post('/tasks/{task}/push-action-plan', [SpeedOptimizerController::class, 'pushTaskToActionPlan'])->middleware('org.role:editor');
                 Route::post('/runs/{run}/push-all-action-plan', [SpeedOptimizerController::class, 'pushAllRunTasksToActionPlan'])->middleware('org.role:editor');
                 Route::get('/runs/{run}/export-csv', [SpeedOptimizerController::class, 'exportCsv']);
+
+                Route::get('/auto-optimize/status', [SpeedOptimizerController::class, 'autoOptimizeStatus']);
+                Route::post('/auto-optimize/cloudflare', [SpeedOptimizerController::class, 'connectCloudflare'])->middleware('org.role:editor');
+                Route::delete('/auto-optimize/cloudflare', [SpeedOptimizerController::class, 'disconnectCloudflare'])->middleware('org.role:editor');
+                Route::post('/auto-optimize/execute', [SpeedOptimizerController::class, 'executeAutoOptimize'])->middleware(['org.role:editor', 'throttle:15,1']);
+                Route::post('/auto-optimize/executions/{execution}/rollback', [SpeedOptimizerController::class, 'rollbackExecution'])->middleware('org.role:editor');
             });
 
             // Phase 5: CMS Integrations and Safe SEO Execution

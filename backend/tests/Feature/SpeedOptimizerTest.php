@@ -9,6 +9,7 @@ use App\Models\SpeedOptimizationTask;
 use App\Models\SpeedTestRun;
 use App\Models\User;
 use App\Models\Website;
+use App\Models\WebsiteIntegration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -223,5 +224,95 @@ class SpeedOptimizerTest extends TestCase
             ->withHeaders($this->headers($otherOrg->id))
             ->getJson("/api/v1/websites/{$this->website->id}/speed/overview")
             ->assertStatus(403);
+    }
+
+    public function test_live_in_platform_auto_optimize_wordpress_cloudflare_hosted_script_and_rollback(): void
+    {
+        // Connect WordPress Admin REST credentials
+        WebsiteIntegration::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'provider' => WebsiteIntegration::PROVIDER_WORDPRESS,
+            'encrypted_credentials' => [
+                'site_url' => 'https://carematebd.com',
+                'username' => 'admin',
+                'application_password' => 'xxxx-xxxx-xxxx',
+            ],
+            'status' => WebsiteIntegration::STATUS_CONNECTED,
+        ]);
+
+        Http::fake([
+            // Cloudflare zone verify + settings read/write + purge
+            'https://api.cloudflare.com/client/v4/zones/cfzone1234567890' => Http::response([
+                'success' => true,
+                'result' => ['id' => 'cfzone1234567890', 'name' => 'carematebd.com'],
+            ], 200),
+            'https://api.cloudflare.com/client/v4/zones/cfzone1234567890/settings/*' => Http::response([
+                'success' => true,
+                'result' => ['value' => 'off'],
+            ], 200),
+            'https://api.cloudflare.com/client/v4/zones/cfzone1234567890/purge_cache' => Http::response([
+                'success' => true,
+            ], 200),
+            // WordPress pages/posts read & live update
+            'https://carematebd.com/wp-json/wp/v2/pages*' => Http::response([
+                [
+                    'id' => 10,
+                    'content' => [
+                        'raw' => '<img src="/hero.jpg" loading="lazy"><img src="/team.jpg"><iframe src="https://maps.google.com/embed"></iframe>',
+                    ],
+                ],
+            ], 200),
+            'https://carematebd.com/wp-json/wp/v2/posts*' => Http::response([], 200),
+        ]);
+
+        // 1. Connect Cloudflare Edge CDN directly inside Speed Optimizer
+        $cfRes = $this->actingAs($this->user)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/websites/{$this->website->id}/speed/auto-optimize/cloudflare", [
+                'api_token' => 'cf-live-token-1234567890',
+                'zone_id' => 'cfzone1234567890',
+            ]);
+        $cfRes->assertStatus(201)->assertJsonPath('data.connected', true);
+
+        // 2. Execute Live Speed Optimizations across WordPress + Cloudflare + Hosted Speed Script
+        $execRes = $this->actingAs($this->user)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/websites/{$this->website->id}/speed/auto-optimize/execute", [
+                'channels' => ['wordpress_rest', 'cloudflare_cdn', 'hosted_speed_script'],
+                'preload_lcp' => true,
+                'lcp_preload_url' => 'https://carematebd.com/hero.webp',
+                'preconnect_origins' => ['https://fonts.googleapis.com'],
+                'lazy_load_images' => true,
+                'lazy_load_iframes' => true,
+                'async_decode_images' => true,
+                'cf_brotli' => true,
+                'cf_early_hints' => true,
+                'cf_http3' => true,
+                'cf_purge_cache' => true,
+            ]);
+
+        $execRes->assertStatus(201)->assertJsonPath('data.any_applied', true);
+        $executions = collect($execRes->json('data.executions'));
+        $this->assertCount(3, $executions);
+
+        $wpExec = $executions->firstWhere('channel', 'wordpress_rest');
+        $cfExec = $executions->firstWhere('channel', 'cloudflare_cdn');
+        $this->assertEquals('applied', $wpExec['status']);
+        $this->assertEquals('applied', $cfExec['status']);
+
+        // 3. Verify live hosted Speed Boost public JS script returns configured LCP preload & preconnect
+        $token = $execRes->json('data.status_snapshot.boost_config.public_token');
+        $scriptRes = $this->get("/api/v1/public/speed-boost/{$token}.js");
+        $scriptRes->assertOk();
+        $this->assertStringContainsString('https://carematebd.com/hero.webp', $scriptRes->getContent());
+        $this->assertStringContainsString('fetchpriority', $scriptRes->getContent());
+
+        // 4. Verify 1-Click Rollback restores pre-optimization snapshot cleanly
+        $rbRes = $this->actingAs($this->user)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/websites/{$this->website->id}/speed/auto-optimize/executions/{$wpExec['id']}/rollback");
+
+        $rbRes->assertOk()->assertJsonPath('data.status', 'rolled_back');
     }
 }
