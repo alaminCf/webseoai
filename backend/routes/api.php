@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\ClientManagementController;
 use App\Http\Controllers\Api\V1\CompetitorAnalysisController;
 use App\Http\Controllers\Api\V1\LiveTrafficController;
 use App\Http\Controllers\Api\V1\LocalSeoController;
+use App\Http\Controllers\Api\V1\SpeedOptimizerController;
 use App\Http\Controllers\Api\V1\TechnicalOnPageSeoController;
 use App\Http\Controllers\Api\V1\RankCheckerController;
 use App\Http\Controllers\Api\V1\ReportController;
@@ -373,6 +374,18 @@ Route::prefix('v1')->group(function () {
                 Route::post('/schemas/validate-url', [TechnicalOnPageSeoController::class, 'validateLiveSchemaUrl'])->middleware(['org.role:editor', 'throttle:20,1']);
 
                 Route::post('/robots-sitemap/inspect', [TechnicalOnPageSeoController::class, 'inspectRobotsSitemap'])->middleware(['org.role:editor', 'throttle:20,1']);
+            });
+
+            // Phase 12: Dedicated Website Speed Lab & Complete Speed Optimization System
+            Route::prefix('/websites/{website}/speed')->group(function () {
+                Route::get('/overview', [SpeedOptimizerController::class, 'overview']);
+                Route::get('/runs', [SpeedOptimizerController::class, 'listRuns']);
+                Route::get('/runs/{run}', [SpeedOptimizerController::class, 'showRun']);
+                Route::post('/test', [SpeedOptimizerController::class, 'runTest'])->middleware(['org.role:editor', 'throttle:15,1']);
+                Route::patch('/tasks/{task}', [SpeedOptimizerController::class, 'updateTaskStatus'])->middleware('org.role:editor');
+                Route::post('/tasks/{task}/push-action-plan', [SpeedOptimizerController::class, 'pushTaskToActionPlan'])->middleware('org.role:editor');
+                Route::post('/runs/{run}/push-all-action-plan', [SpeedOptimizerController::class, 'pushAllRunTasksToActionPlan'])->middleware('org.role:editor');
+                Route::get('/runs/{run}/export-csv', [SpeedOptimizerController::class, 'exportCsv']);
             });
 
             // Phase 5: CMS Integrations and Safe SEO Execution

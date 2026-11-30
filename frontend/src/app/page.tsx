@@ -29,6 +29,7 @@ import { CompetitorAnalysisView } from '@/components/competitors/CompetitorAnaly
 import { KeywordIntelligenceView } from '@/components/keywords/KeywordIntelligenceView';
 import { LocalSeoView } from '@/components/local-seo/LocalSeoView';
 import { TechnicalOnPageSeoView } from '@/components/tech-onpage/TechnicalOnPageSeoView';
+import { SpeedOptimizerView } from '@/components/speed/SpeedOptimizerView';
 import { ContentStudioView } from '@/components/ContentStudioView';
 import { RankCheckerView } from '@/components/RankCheckerView';
 import { ReportsCenterView } from '@/components/ReportsCenterView';
@@ -67,7 +68,7 @@ export default function DashboardPage() {
     const reason = params.get('reason');
     const websiteIdParam = params.get('website_id');
 
-    const validTabs = ['overview', 'websites', 'action_plan', 'audits', 'tech_onpage', 'keyword_research', 'local_seo', 'competitors', 'content', 'rank_checker', 'live_traffic', 'performance', 'reports', 'autopilot', 'team', 'settings', 'admin'];
+    const validTabs = ['overview', 'websites', 'action_plan', 'audits', 'tech_onpage', 'speed_optimizer', 'keyword_research', 'local_seo', 'competitors', 'content', 'rank_checker', 'live_traffic', 'performance', 'reports', 'autopilot', 'team', 'settings', 'admin'];
     if (tab && validTabs.includes(tab)) {
       setActiveTab(tab);
     }
@@ -323,6 +324,14 @@ export default function DashboardPage() {
               website={selectedWebsite}
               onNavigateToActionPlan={() => setActiveTab('action_plan')}
               onNavigateToContent={() => setActiveTab('content')}
+            />
+          )}
+
+          {/* SECTION 4-SPEED: DEDICATED WEBSITE SPEED LAB & OPTIMIZATION SUITE */}
+          {activeTab === 'speed_optimizer' && (
+            <SpeedOptimizerView
+              website={selectedWebsite}
+              onNavigateToActionPlan={() => setActiveTab('action_plan')}
             />
           )}
 
