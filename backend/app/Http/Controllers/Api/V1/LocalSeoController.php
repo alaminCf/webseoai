@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\LocalSeo\Services\LocalBusinessAuditService;
+use App\Domain\LocalSeo\Services\LocalBusinessCategoryAdvisor;
 use App\Domain\LocalSeo\Services\LocalCompetitorGapService;
 use App\Domain\LocalSeo\Services\LocalGrowthEngineService;
 use App\Domain\LocalSeo\Services\LocalPlacesProviderService;
@@ -29,7 +30,8 @@ class LocalSeoController extends Controller
         private LocalPlacesProviderService $placesProvider,
         private LocalBusinessAuditService $auditService,
         private LocalCompetitorGapService $gapService,
-        private LocalGrowthEngineService $growthService
+        private LocalGrowthEngineService $growthService,
+        private LocalBusinessCategoryAdvisor $categoryAdvisor
     ) {
     }
 
@@ -182,9 +184,18 @@ class LocalSeoController extends Controller
             ->orderByDesc('updated_at')
             ->get();
 
+        $profile = $this->auditService->getOrCreateProfile($website);
+        $advice = $this->categoryAdvisor->advise(
+            $website,
+            $profile,
+            is_array($profile->live_schema_audit) ? $profile->live_schema_audit : [],
+            $competitors
+        );
+
         return $this->success([
             'competitors' => $competitors,
             'gaps' => $gaps,
+            'category_advice' => $advice,
             'counts' => [
                 'total_gaps' => $gaps->count(),
                 'open_gaps' => $gaps->where('status', 'open')->count(),

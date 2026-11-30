@@ -25,7 +25,8 @@ class LocalCompetitorGapService
 {
     public function __construct(
         private LocalPlacesProviderService $placesProvider,
-        private LocalBusinessAuditService $auditService
+        private LocalBusinessAuditService $auditService,
+        private LocalBusinessCategoryAdvisor $categoryAdvisor
     ) {
     }
 
@@ -40,15 +41,40 @@ class LocalCompetitorGapService
         $profile = $this->auditService->getOrCreateProfile($website);
         $skipHttp = (bool) ($options['skip_external_http'] ?? false);
 
-        $country = strtoupper(trim((string) ($options['country'] ?? $profile->country ?: ($website->target_country ?: 'US'))));
+        $rawCity = trim((string) ($options['city'] ?? $profile->city ?? ''));
+        $requestedCountry = strtoupper(trim((string) ($options['country'] ?? $profile->country ?: ($website->target_country ?: 'US'))));
+        $country = $this->categoryAdvisor->resolveCountry($rawCity !== '' ? $rawCity : null, $website->domain, $requestedCountry);
         $language = strtolower(trim((string) ($options['language'] ?? ($website->preferred_language ?: 'en'))));
-        $city = trim((string) ($options['city'] ?? $profile->city ?: CountryCatalog::majorCity($country)));
-        $primaryKeyword = trim((string) ($options['keyword'] ?? ($profile->primary_category ?: ($profile->services_offered[0] ?? $website->name))));
+        $city = $rawCity !== '' ? $rawCity : CountryCatalog::majorCity($country);
         $autoPushActionPlan = (bool) ($options['auto_push_action_plan'] ?? false);
 
-        // 1. Refresh target site's own 15-point audit & live HTML signals
+        // Keep profile city & country aligned when auto-healed from city/domain
+        $geoUpdates = [];
+        if ($country !== strtoupper((string) $profile->country)) {
+            $geoUpdates['country'] = $country;
+        }
+        if ($city !== '' && empty($profile->city)) {
+            $geoUpdates['city'] = $city;
+        }
+        if (!empty($geoUpdates)) {
+            $profile->update($geoUpdates);
+            $profile->refresh();
+        }
+
+        // 1. Refresh target site's own 15-point audit & live HTML signals first (needed for niche inference)
         $profile = $this->auditService->runAudit($website, $profile, $skipHttp);
         $targetSignals = is_array($profile->live_schema_audit) ? $profile->live_schema_audit : [];
+
+        // Smart service keyword resolution (NEVER search Google Maps using only the user's own brand name)
+        $rawKeyword = trim((string) ($options['keyword'] ?? ''));
+        $preAdvice = $this->categoryAdvisor->advise($website, $profile, $targetSignals, [], $rawKeyword, $userId);
+        $keywordAutoAdjusted = false;
+        if ($rawKeyword === '' || $this->categoryAdvisor->isBrandNameQuery($rawKeyword, $website, $profile)) {
+            $primaryKeyword = $preAdvice['recommended_service_keyword'];
+            $keywordAutoAdjusted = $rawKeyword !== '' && strcasecmp($rawKeyword, $primaryKeyword) !== 0;
+        } else {
+            $primaryKeyword = $rawKeyword;
+        }
 
         // 2. Discover & benchmark live Google Maps / Local Pack competitors
         $targetMapPosition = null;
@@ -74,6 +100,37 @@ class LocalCompetitorGapService
                 $placesDiscovered = $placesRes['places'] ?? [];
             } else {
                 $placesError = $placesRes['error'] ?? null;
+            }
+
+            // Fallback discovery using recommended primary GBP category if fewer than 3 non-self rivals found
+            $nonSelfCount = collect($placesDiscovered)->filter(
+                fn ($pl) => !$this->placesProvider->matchesTargetBusiness($pl, $website, $profile->business_name)
+            )->count();
+
+            if ($nonSelfCount < 3 && ($placesRes['available'] ?? false)) {
+                $fallbackCat = trim((string) $preAdvice['recommended_primary_category']);
+                if ($fallbackCat !== '' && strcasecmp($fallbackCat, $primaryKeyword) !== 0 && !str_contains(strtolower($fallbackCat), 'select your')) {
+                    $fallbackQuery = $city !== '' ? "{$fallbackCat} in {$city}" : $fallbackCat;
+                    $fallbackRes = $this->placesProvider->searchPlaces(
+                        $website,
+                        $fallbackQuery,
+                        $country,
+                        $language,
+                        $city !== '' ? "{$city}, " . CountryCatalog::name($country) : CountryCatalog::name($country),
+                        $userId,
+                        false
+                    );
+                    if (!empty($fallbackRes['places'])) {
+                        $seenTitles = array_map(fn ($p) => strtolower(trim((string) ($p['title'] ?? ''))), $placesDiscovered);
+                        foreach ($fallbackRes['places'] as $fpl) {
+                            $ft = strtolower(trim((string) ($fpl['title'] ?? '')));
+                            if ($ft !== '' && !in_array($ft, $seenTitles, true)) {
+                                $placesDiscovered[] = $fpl;
+                                $seenTitles[] = $ft;
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -178,32 +235,34 @@ class LocalCompetitorGapService
             $competitorModels[] = $compModel;
         }
 
-        // Also sync any manually tracked CompetitorDomain rivals if local_competitors is still sparse
-        if (count($competitorModels) < 3) {
+        // Also sync & ENRICH manually tracked CompetitorDomain rivals (live Google Places + live HTML signals!)
+        if (count($competitorModels) < 5) {
             $existingRivals = CompetitorDomain::where('website_id', $website->id)
                 ->where('is_active', true)
                 ->limit(5)
                 ->get();
 
             foreach ($existingRivals as $rival) {
-                $already = LocalCompetitor::where('website_id', $website->id)
-                    ->where('domain', $rival->domain)
-                    ->first();
-                if ($already) {
-                    $competitorModels[] = $already;
-                    continue;
+                $compModel = LocalCompetitor::firstOrCreate(
+                    [
+                        'website_id' => $website->id,
+                        'domain' => $rival->domain,
+                    ],
+                    [
+                        'organization_id' => $website->organization_id,
+                        'business_name' => $rival->name ?: $rival->domain,
+                        'website_url' => "https://{$rival->domain}",
+                        'city' => $city !== '' ? $city : null,
+                        'data_source' => 'tracked_competitor',
+                        'last_analyzed_at' => now(),
+                    ]
+                );
+
+                // Enrich tracked competitor if missing GBP category or live HTML scan
+                if (!$skipHttp && ($compModel->primary_category === null || $compModel->has_local_schema === null)) {
+                    $this->enrichTrackedCompetitor($website, $compModel, $city, $country, $language, $userId);
                 }
-                $compModel = LocalCompetitor::create([
-                    'organization_id' => $website->organization_id,
-                    'website_id' => $website->id,
-                    'business_name' => $rival->name ?: $rival->domain,
-                    'domain' => $rival->domain,
-                    'website_url' => "https://{$rival->domain}",
-                    'city' => $city !== '' ? $city : null,
-                    'data_source' => 'tracked_competitor',
-                    'last_analyzed_at' => now(),
-                ]);
-                $competitorModels[] = $compModel;
+                $competitorModels[] = $compModel->fresh();
             }
         }
 
@@ -215,6 +274,9 @@ class LocalCompetitorGapService
             ->limit(10)
             ->get();
 
+        // Compute final GBP Category & Niche Advisory incorporating live competitor GBP categories
+        $advice = $this->categoryAdvisor->advise($website, $profile, $targetSignals, $allCompetitors, $primaryKeyword, $userId);
+
         // 3. Compute comprehensive, evidence-backed Local SEO Gaps & Ready-to-Execute Fix Plans
         $gaps = $this->detectAndPersistLocalGaps(
             $website,
@@ -223,7 +285,8 @@ class LocalCompetitorGapService
             $targetSignals,
             $targetMapPosition,
             $primaryKeyword,
-            $city
+            $city,
+            $advice
         );
 
         // 4. Optionally auto-push critical & high priority gaps directly into SEO Action Plan
@@ -233,13 +296,22 @@ class LocalCompetitorGapService
             $pushedCount = $pushRes['pushed_count'];
         }
 
+        // Also sync any already-pushed gaps so SEO Action Plan always reflects latest upgraded playbooks
+        foreach ($gaps as $g) {
+            if ($g->saved_recommendation_id) {
+                $this->pushGapToActionPlan($website, $g, $userId);
+            }
+        }
+
         return [
             'keyword_analyzed' => $primaryKeyword,
+            'keyword_auto_adjusted' => $keywordAutoAdjusted,
             'city' => $city,
             'country' => $country,
             'target_map_position' => $targetMapPosition,
             'competitors_analyzed' => $allCompetitors->count(),
             'competitors' => $allCompetitors,
+            'category_advice' => $advice,
             'gaps_found' => count($gaps),
             'critical_gaps' => collect($gaps)->where('severity', 'critical')->count(),
             'high_gaps' => collect($gaps)->where('severity', 'high')->count(),
@@ -248,6 +320,112 @@ class LocalCompetitorGapService
             'gaps' => $gaps,
             'profile' => $profile->fresh(),
         ];
+    }
+
+    /**
+     * Enrich a manually tracked competitor with live Google Maps GBP lookup + live homepage local HTML inspection.
+     */
+    private function enrichTrackedCompetitor(
+        Website $website,
+        LocalCompetitor $comp,
+        string $city,
+        string $country,
+        string $language,
+        ?int $userId
+    ): void {
+        $updates = [
+            'city' => $city !== '' ? mb_substr($city, 0, 115) : $comp->city,
+            'last_analyzed_at' => now(),
+        ];
+        $strengths = [];
+        $weaknesses = [];
+
+        // 1. Live Google Maps lookup for this specific competitor
+        $domRoot = preg_replace('/^www\./i', '', strtolower((string) $comp->domain));
+        $domSlug = str_replace(['-', '_'], ' ', explode('.', $domRoot)[0] ?? '');
+        $lookupName = ($comp->business_name && strcasecmp($comp->business_name, (string) $comp->domain) !== 0)
+            ? $comp->business_name
+            : $domSlug;
+
+        $gbpMatched = null;
+        if ($lookupName !== '' && $this->placesProvider->isLivePlacesConfigured($website->organization_id)) {
+            $q = trim($lookupName . ($city !== '' ? " {$city}" : ''));
+            $res = $this->placesProvider->searchPlaces(
+                $website,
+                $q,
+                $country,
+                $language,
+                $city !== '' ? "{$city}, " . CountryCatalog::name($country) : CountryCatalog::name($country),
+                $userId,
+                false
+            );
+            foreach ($res['places'] ?? [] as $pl) {
+                $plDom = preg_replace('/^www\./i', '', strtolower((string) ($pl['domain'] ?? '')));
+                $plTitle = strtolower(trim((string) ($pl['title'] ?? '')));
+                if (
+                    ($plDom !== '' && $domRoot !== '' && ($plDom === $domRoot || str_ends_with($plDom, '.' . $domRoot)))
+                    || ($plTitle !== '' && strlen($domSlug) >= 5 && str_contains(preg_replace('/[^a-z0-9]+/', '', $plTitle), preg_replace('/[^a-z0-9]+/', '', $domSlug)))
+                ) {
+                    $gbpMatched = $pl;
+                    break;
+                }
+            }
+        }
+
+        if ($gbpMatched) {
+            $updates['business_name'] = mb_substr((string) ($gbpMatched['title'] ?: $comp->business_name), 0, 250);
+            $updates['primary_category'] = !empty($gbpMatched['category']) ? mb_substr((string) $gbpMatched['category'], 0, 175) : $comp->primary_category;
+            $updates['address'] = !empty($gbpMatched['address']) ? mb_substr((string) $gbpMatched['address'], 0, 250) : $comp->address;
+            $updates['phone'] = !empty($gbpMatched['phone']) ? mb_substr((string) $gbpMatched['phone'], 0, 55) : $comp->phone;
+            $updates['gbp_place_id'] = $gbpMatched['cid'] ?? $comp->gbp_place_id;
+            $updates['gbp_maps_url'] = $gbpMatched['maps_url'] ?? $comp->gbp_maps_url;
+            $updates['rating'] = $gbpMatched['rating'] ?? $comp->rating;
+            $updates['review_count'] = $gbpMatched['rating_count'] ?? $comp->review_count;
+            $updates['data_source'] = 'serper_places';
+
+            if (($gbpMatched['rating_count'] ?? 0) >= 20) {
+                $strengths[] = "Verified GBP ({$gbpMatched['rating']}★, {$gbpMatched['rating_count']} reviews)";
+            } else {
+                $weaknesses[] = 'Low GBP review count (' . ($gbpMatched['rating_count'] ?? 0) . ' reviews)';
+            }
+        } else {
+            $weaknesses[] = 'No verified Google Maps GBP listing found';
+        }
+
+        // 2. Live homepage HTML inspection for LocalBusiness schema, Map Embed & NAP
+        $url = $comp->website_url ?: ($comp->domain ? "https://{$comp->domain}" : '');
+        if ($url !== '') {
+            $signals = $this->placesProvider->inspectLocalOnPageSignals(
+                $url,
+                $updates['phone'] ?? $comp->phone,
+                $city,
+                $updates['address'] ?? $comp->address,
+                false
+            );
+            if (!empty($signals['fetched'])) {
+                $updates['has_local_schema'] = (bool) $signals['has_local_business_schema'];
+                $updates['has_embedded_map'] = (bool) $signals['has_embedded_google_map'];
+                $updates['has_nap_on_site'] = (bool) ($signals['phone_visible_on_page'] || $signals['address_visible_on_page']);
+
+                if ($updates['has_local_schema']) {
+                    $strengths[] = 'Has LocalBusiness JSON-LD schema';
+                } else {
+                    $weaknesses[] = 'Missing LocalBusiness JSON-LD schema';
+                }
+                if ($updates['has_embedded_map']) {
+                    $strengths[] = 'Embeds Google Map on website';
+                } else {
+                    $weaknesses[] = 'No embedded Google Map on site';
+                }
+                if (!empty($signals['city_in_title']) || !empty($signals['city_in_h1'])) {
+                    $strengths[] = "Targets {$city} in Title/H1";
+                }
+            }
+        }
+
+        $updates['strengths'] = $strengths;
+        $updates['weaknesses'] = $weaknesses;
+        $comp->update($updates);
     }
 
     /**
@@ -262,11 +440,25 @@ class LocalCompetitorGapService
         array $targetSignals,
         ?int $targetMapPosition,
         string $primaryKeyword,
-        string $city
+        string $city,
+        array $advice = []
     ): array {
         $detected = [];
         $topCompetitor = $competitors->first();
         $cityLabel = $city !== '' ? $city : CountryCatalog::name($profile->country ?: 'US');
+        $recPrimaryCat = trim((string) ($advice['recommended_primary_category'] ?? ''));
+        $recSecondaryCats = is_array($advice['recommended_secondary_categories'] ?? null)
+            ? $advice['recommended_secondary_categories']
+            : [];
+        $recSchemaType = (string) ($advice['recommended_schema_type'] ?? ($profile->schema_type ?: 'LocalBusiness'));
+        $recReason = (string) ($advice['recommendation_reason'] ?? '');
+        $compBreakdown = is_array($advice['competitor_category_breakdown'] ?? null)
+            ? $advice['competitor_category_breakdown']
+            : [];
+        $compTopCats = is_array($advice['competitor_top_categories'] ?? null)
+            ? $advice['competitor_top_categories']
+            : [];
+        $serviceDisplay = ucwords(trim($primaryKeyword));
 
         // ---- GAP 1: Google Maps 3-Pack Visibility ----
         if ($topCompetitor && ($targetMapPosition === null || $targetMapPosition > 3)) {
@@ -336,6 +528,7 @@ class LocalCompetitorGapService
                     'leader_rating' => $reviewLeader?->rating,
                     'competitor_avg_reviews' => $avgCompReviews,
                     'monthly_target' => $monthlyTarget,
+                    'review_request_template' => "Hi [Customer Name], thank you for trusting {$profile->business_name} for {$primaryKeyword} in {$cityLabel}! If you were happy with our care, a quick 30-second Google review helps local families find us: [Paste Your GBP Review Link]",
                 ],
                 'how_to_solve' => "Close the {$deficit}-review gap with a repeatable post-service SMS/WhatsApp review request workflow aiming for {$monthlyTarget}+ genuine Google reviews per month, and reply to 100% of reviews within 24 hours.",
                 'step_by_step_plan' => [
@@ -374,47 +567,85 @@ class LocalCompetitorGapService
             ]);
         }
 
-        // ---- GAP 4: GBP Primary / Secondary Category Gap ----
-        $compCategories = $competitors->pluck('primary_category')
-            ->filter(fn ($c) => is_string($c) && trim($c) !== '')
-            ->countBy()
-            ->sortDesc();
+        // ---- GAP 4: GBP Primary / Secondary Category Gap (Concrete Official Category Recommendations + Competitor Breakdown) ----
         $yourCatsLower = array_map('strtolower', array_filter(array_merge(
             [$profile->primary_category ?? ''],
             is_array($profile->secondary_categories) ? $profile->secondary_categories : []
         )));
-        $missingCategories = [];
-        foreach ($compCategories as $catName => $freq) {
-            if (!in_array(strtolower((string) $catName), $yourCatsLower, true)) {
-                $missingCategories[] = ['category' => $catName, 'competitors_using' => $freq];
+
+        $missingCompetitorCategories = [];
+        foreach ($compTopCats as $cc) {
+            if (!in_array(strtolower($cc['category']), $yourCatsLower, true)) {
+                $missingCompetitorCategories[] = $cc;
             }
         }
-        if (!empty($missingCategories) || empty($profile->primary_category)) {
-            $topMissing = array_slice($missingCategories, 0, 4);
-            $catListStr = !empty($topMissing)
-                ? implode(', ', array_map(fn ($m) => "{$m['category']} ({$m['competitors_using']} rival)", $topMissing))
-                : 'Primary GBP category not configured';
+
+        $missingSecondarySuggestions = array_values(array_filter(
+            $recSecondaryCats,
+            fn ($cat) => !in_array(strtolower($cat), $yourCatsLower, true)
+                && strcasecmp($cat, (string) $recPrimaryCat) !== 0
+        ));
+
+        $needsPrimary = empty(trim((string) $profile->primary_category));
+        $needsSecondary = !empty($missingCompetitorCategories) || (count($profile->secondary_categories ?? []) < 2 && !empty($missingSecondarySuggestions));
+
+        if ($needsPrimary || $needsSecondary) {
+            // Build crystal-clear Competitor Benchmark text (NEVER insert status placeholders as category names!)
+            $competitorsWithCat = array_values(array_filter($compBreakdown, fn ($c) => !empty($c['primary_category'])));
+            if (!empty($competitorsWithCat)) {
+                $catSummaryParts = array_map(
+                    fn ($m) => "\"{$m['category']}\" ({$m['competitors_using']} rival" . ($m['competitors_using'] > 1 ? 's' : '') . ')',
+                    array_slice($compTopCats, 0, 4)
+                );
+                $benchmarkText = "Top local Google Maps competitors in {$cityLabel} use: " . implode(', ', $catSummaryParts) . '.';
+            } elseif ($competitors->isNotEmpty()) {
+                $rivalNames = $competitors->take(3)->pluck('business_name')->implode(', ');
+                $benchmarkText = "Benchmarked local rival(s) ({$rivalNames}) currently have no verified Google Business Profile category indexed in {$cityLabel} — setting \"{$recPrimaryCat}\" now gives {$profile->business_name} an immediate Map Pack first-mover advantage.";
+            } else {
+                $benchmarkText = "Top-performing businesses in your niche use \"{$recPrimaryCat}\" as Primary GBP Category with " . implode(', ', array_slice($recSecondaryCats, 0, 3)) . ' as Secondary Categories.';
+            }
+
+            $secDisplayList = !empty($missingSecondarySuggestions)
+                ? implode(', ', array_slice($missingSecondarySuggestions, 0, 4))
+                : (!empty($recSecondaryCats) ? implode(', ', array_slice($recSecondaryCats, 0, 4)) : 'relevant service subcategories');
+
+            $primaryActionStep = $needsPrimary
+                ? "Set Primary Category to: \"{$recPrimaryCat}\" ({$recReason})"
+                : "Verify Primary Category \"{$profile->primary_category}\" aligns with top Map Pack leader category (\"{$recPrimaryCat}\").";
 
             $detected[] = $this->upsertGap($website, 'gbp_category_gap', [
                 'local_competitor_id' => $topCompetitor?->id,
                 'gap_category' => 'categories',
-                'severity' => empty($profile->primary_category) ? 'critical' : 'high',
-                'priority' => empty($profile->primary_category) ? 'P1' : 'P2',
-                'title' => empty($profile->primary_category)
-                    ? 'Primary Google Business Profile Category Missing'
-                    : 'Missing High-Ranking Competitor GBP Categories',
+                'severity' => $needsPrimary ? 'critical' : 'high',
+                'priority' => $needsPrimary ? 'P1' : 'P2',
+                'title' => $needsPrimary
+                    ? "Primary Google Business Profile Category Missing — Set \"{$recPrimaryCat}\""
+                    : "Add Missing GBP Secondary Categories ({$secDisplayList})",
                 'your_current_state' => $profile->primary_category
-                    ? "Primary: {$profile->primary_category}; Secondary: " . (count($profile->secondary_categories ?? []) > 0 ? implode(', ', $profile->secondary_categories) : 'None')
-                    : 'No primary or secondary GBP categories configured in Local Profile.',
-                'competitor_benchmark' => "Ranking local competitors use: {$catListStr}.",
-                'evidence' => ['missing_categories' => $topMissing, 'your_primary' => $profile->primary_category],
-                'how_to_solve' => "Add the most relevant competitor-validated categories as your GBP Primary and Secondary categories (only categories that accurately represent real services you provide) and align dedicated website service pages to each category.",
-                'step_by_step_plan' => [
-                    "Open Google Business Profile Manager → Edit Profile → Business Category.",
-                    "Set your highest-intent revenue category as Primary Category and add relevant missing categories ({$catListStr}) as Secondary Categories.",
-                    "Add matching services under GBP Services tab with short keyword-relevant descriptions.",
+                    ? "Primary: {$profile->primary_category} | Secondary: " . (count($profile->secondary_categories ?? []) > 0 ? implode(', ', $profile->secondary_categories) : 'None configured')
+                    : "No Primary or Secondary Google Business Profile categories configured yet for {$profile->business_name}.",
+                'competitor_benchmark' => $benchmarkText,
+                'evidence' => [
+                    'your_primary' => $profile->primary_category,
+                    'your_secondary' => $profile->secondary_categories ?? [],
+                    'recommended_primary_category' => $recPrimaryCat,
+                    'recommended_secondary_categories' => array_slice($recSecondaryCats, 0, 4),
+                    'recommended_schema_type' => $recSchemaType,
+                    'recommendation_reason' => $recReason,
+                    'recommendation_source' => $advice['recommendation_source'] ?? 'niche_taxonomy',
+                    'missing_categories' => array_slice($missingCompetitorCategories, 0, 4),
+                    'competitor_category_breakdown' => array_slice($compBreakdown, 0, 6),
+                    'can_auto_apply' => !str_contains(strtolower($recPrimaryCat), 'select your'),
                 ],
-                'expected_impact' => 'GBP Primary & Secondary categories are the #1 direct relevance factor for Local Pack eligibility.',
+                'how_to_solve' => "Configure \"{$recPrimaryCat}\" as your official Google Business Profile Primary Category and add {$secDisplayList} as Secondary Categories (only keep services you genuinely offer). Then mirror each category with a dedicated service section/page on {$website->domain} and update your LocalBusiness JSON-LD @type to \"{$recSchemaType}\".",
+                'step_by_step_plan' => [
+                    "Click \"Apply Recommended Categories to Profile\" below (or open Google Business Profile Manager → Edit Profile → Business Information → Business Category).",
+                    $primaryActionStep,
+                    "Add these Secondary Categories in Google Business Profile → Additional Categories: {$secDisplayList}.",
+                    "Open GBP Manager → Edit Services and add individual services under \"{$recPrimaryCat}\" with clear {$cityLabel}-focused descriptions.",
+                    "Deploy matching {$recSchemaType} JSON-LD Schema on {$website->domain} from the LocalBusiness Schema tab.",
+                ],
+                'expected_impact' => "Setting exact Primary (\"{$recPrimaryCat}\") & Secondary GBP categories is Google's #1 direct relevance factor for qualifying in the {$cityLabel} Map Pack.",
                 'effort' => 'low',
             ]);
         }
@@ -466,23 +697,27 @@ class LocalCompetitorGapService
             $missingOnPage[] = 'Clickable local phone number (tel: link) not detected on homepage';
         }
         if (!empty($missingOnPage)) {
+            $recommendedTitle = mb_substr("{$serviceDisplay} in {$cityLabel} | {$profile->business_name}", 0, 60);
+            $recommendedH1 = "Trusted {$serviceDisplay} in {$cityLabel}";
             $detected[] = $this->upsertGap($website, 'onpage_local_geo_signals_gap', [
                 'gap_category' => 'onpage_local_signals',
                 'severity' => count($missingOnPage) >= 2 ? 'high' : 'medium',
                 'priority' => 'P2',
                 'title' => "Weak On-Page Local Geo Signals for {$cityLabel}",
                 'your_current_state' => implode(' • ', $missingOnPage) . '.',
-                'competitor_benchmark' => "Top-ranking local businesses reinforce their GBP landing page with exact city/service Title & H1 tags, visible footer NAP, clickable tel: CTA, and an embedded Google Maps pin.",
+                'competitor_benchmark' => "Top-ranking local businesses in {$cityLabel} reinforce their landing page with exact city + service Title & H1 tags, visible footer NAP, clickable tel: CTA, and an embedded Google Maps pin.",
                 'evidence' => [
                     'missing_signals' => $missingOnPage,
                     'page_title' => $targetSignals['page_title'] ?? null,
                     'h1_text' => $targetSignals['h1_text'] ?? null,
+                    'recommended_title_tag' => $recommendedTitle,
+                    'recommended_h1' => $recommendedH1,
                 ],
-                'how_to_solve' => "Optimize your homepage/location page Title & H1 to naturally pair \"{$primaryKeyword}\" + \"{$cityLabel}\", place exact NAP with a clickable tel: button in your footer & contact section, and embed your official Google Maps pin.",
+                'how_to_solve' => "Optimize your homepage/location page Title & H1 to naturally pair \"{$serviceDisplay}\" + \"{$cityLabel}\", place exact NAP with a clickable tel: button in your footer & contact section, and embed your official Google Maps pin.",
                 'step_by_step_plan' => [
-                    "Update Homepage/Location Title tag to: \"{$primaryKeyword} in {$cityLabel} | {$profile->business_name}\" (under 60 chars).",
-                    "Include a clear H1 referencing both your core service and {$cityLabel}.",
-                    "Place your exact canonical Name, Address, and clickable <a href=\"tel:...\"> phone number in the global footer.",
+                    "Update Homepage/Location <title> tag to: \"{$recommendedTitle}\".",
+                    "Set Homepage <h1> to: \"{$recommendedH1}\".",
+                    "Place your exact canonical Name, Address, and clickable <a href=\"tel:" . ($profile->phone ?: '+880...') . "\"> phone number in the global footer.",
                     "Embed your official Google Maps Share → Embed iframe on the Contact/Location section.",
                 ],
                 'expected_impact' => 'Strengthens organic + Local Pack landing page relevance and increases mobile call conversions.',
@@ -573,13 +808,6 @@ class LocalCompetitorGapService
      */
     public function pushGapToActionPlan(Website $website, LocalSeoGap $gap, ?int $userId = null): AiRecommendation
     {
-        if ($gap->saved_recommendation_id) {
-            $existing = AiRecommendation::find($gap->saved_recommendation_id);
-            if ($existing) {
-                return $existing;
-            }
-        }
-
         $impact = match ($gap->severity) {
             'critical' => 9,
             'high' => 8,
@@ -603,9 +831,7 @@ class LocalCompetitorGapService
             $stepsText = "\n\nStep-by-Step Fix Plan:\n" . implode("\n", $numbered);
         }
 
-        $rec = AiRecommendation::create([
-            'organization_id' => $website->organization_id,
-            'website_id' => $website->id,
+        $recAttrs = [
             'title' => '[Local SEO] ' . mb_substr($gap->title, 0, 235),
             'category' => 'local_seo',
             'affected_url' => $website->target_url ?: "https://{$website->domain}",
@@ -631,8 +857,21 @@ class LocalCompetitorGapService
             'effort_score' => $effort,
             'risk_score' => $risk,
             'priority_score' => AiRecommendation::calculatePriority($impact, $confidence, $effort, $risk),
+        ];
+
+        if ($gap->saved_recommendation_id) {
+            $existing = AiRecommendation::find($gap->saved_recommendation_id);
+            if ($existing) {
+                $existing->update($recAttrs);
+                return $existing->fresh();
+            }
+        }
+
+        $rec = AiRecommendation::create(array_merge($recAttrs, [
+            'organization_id' => $website->organization_id,
+            'website_id' => $website->id,
             'status' => AiRecommendation::STATUS_PROPOSED,
-        ]);
+        ]));
 
         $gap->update(['saved_recommendation_id' => $rec->id]);
         return $rec;

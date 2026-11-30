@@ -128,7 +128,7 @@ class LocalPlacesProviderService
                             'longitude' => isset($pl['longitude']) && is_numeric($pl['longitude']) ? (float) $pl['longitude'] : null,
                             'rating' => isset($pl['rating']) && is_numeric($pl['rating']) ? round((float) $pl['rating'], 2) : null,
                             'rating_count' => isset($pl['ratingCount']) && is_numeric($pl['ratingCount']) ? (int) $pl['ratingCount'] : null,
-                            'category' => trim((string) ($pl['category'] ?? '')) ?: null,
+                            'category' => trim((string) ($pl['category'] ?? $pl['type'] ?? (is_array($pl['types'] ?? null) ? ($pl['types'][0] ?? '') : ''))) ?: null,
                             'phone' => trim((string) ($pl['phoneNumber'] ?? '')) ?: null,
                             'website' => $websiteUrl !== '' ? $websiteUrl : null,
                             'domain' => $domain ?: null,
@@ -263,10 +263,15 @@ class LocalPlacesProviderService
         $lowerHtml = strtolower($html);
         $plainText = strtolower(trim(preg_replace('/\s+/', ' ', strip_tags($html)) ?? ''));
 
-        // Extract Title & H1
+        // Extract Title, Meta Description & H1
         $title = null;
         if (preg_match('/<title[^>]*>(.*?)<\/title>/is', $html, $tm)) {
             $title = trim(html_entity_decode(strip_tags($tm[1]), ENT_QUOTES | ENT_HTML5));
+        }
+        $metaDescription = null;
+        if (preg_match('/<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $mm)
+            || preg_match('/<meta[^>]+content=["\']([^"\']*)["\'][^>]+name=["\']description["\']/is', $html, $mm)) {
+            $metaDescription = trim(html_entity_decode($mm[1], ENT_QUOTES | ENT_HTML5));
         }
         $h1 = null;
         if (preg_match('/<h1[^>]*>(.*?)<\/h1>/is', $html, $hm)) {
@@ -370,6 +375,7 @@ class LocalPlacesProviderService
             'city_in_h1' => $cityInH1,
             'address_visible_on_page' => $addressVisible,
             'page_title' => $title,
+            'meta_description' => $metaDescription,
             'h1_text' => $h1,
             'error' => null,
         ];

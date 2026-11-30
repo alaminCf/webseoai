@@ -208,6 +208,30 @@ export interface LocalSeoOverviewData {
   latest_geogrid: LocalGeogridScan | null;
 }
 
+export interface LocalCategoryAdvice {
+  recommended_primary_category: string;
+  recommended_secondary_categories: string[];
+  recommended_service_keyword: string;
+  recommended_schema_type: string;
+  recommendation_reason: string;
+  recommendation_source: string;
+  competitor_category_breakdown: Array<{
+    business_name: string;
+    domain: string | null;
+    primary_category: string | null;
+    rating: number | null;
+    review_count: number | null;
+    map_position: number | null;
+    has_local_schema: boolean | null;
+    gbp_maps_url: string | null;
+    data_source: string;
+  }>;
+  competitor_top_categories: Array<{
+    category: string;
+    competitors_using: number;
+  }>;
+}
+
 export const SEVERITY_STYLES: Record<string, string> = {
   critical: 'bg-rose-500/15 text-rose-400 border-rose-500/40',
   high: 'bg-amber-500/15 text-amber-400 border-amber-500/40',

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AiRecommendation;
+use App\Models\CompetitorDomain;
 use App\Models\ContentBrief;
 use App\Models\CrawledPage;
 use App\Models\CrawlJob;
@@ -494,5 +495,98 @@ class LocalSeoSystemTest extends TestCase
             ->withHeaders($this->authHeaders($otherOrg->id))
             ->getJson("/api/v1/websites/{$this->website->id}/local-seo/overview")
             ->assertStatus(403);
+    }
+
+    public function test_brand_name_query_and_dhaka_us_mismatch_auto_heals_enriches_tracked_rivals_and_recommends_exact_gbp_categories(): void
+    {
+        // Simulate exact user scenario: CareMate BD, empty primary category, Dhaka + wrong default US country, tracked rival caregiverservicebd.com
+        LocalBusinessProfile::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'business_name' => 'CareMate BD',
+            'schema_type' => 'LocalBusiness',
+            'primary_category' => null,
+            'secondary_categories' => [],
+            'city' => 'Dhaka',
+            'country' => 'US',
+            'website_url' => 'https://carematebd.com',
+        ]);
+
+        CompetitorDomain::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'name' => 'caregiverservicebd.com',
+            'domain' => 'caregiverservicebd.com',
+            'is_active' => true,
+        ]);
+
+        config()->set('competitors.providers.serper.api_key', 'test-serper-key');
+        Http::fake([
+            'https://google.serper.dev/places' => Http::response([
+                'places' => [
+                    [
+                        'position' => 1,
+                        'title' => 'Caregiver Service BD',
+                        'website' => 'https://caregiverservicebd.com',
+                        'address' => 'Gulshan 1, Dhaka',
+                        'phoneNumber' => '+8801700001111',
+                        'rating' => 4.8,
+                        'ratingCount' => 84,
+                        'category' => 'Home health care service',
+                        'cid' => 'cgbd-1',
+                    ],
+                    [
+                        'position' => 2,
+                        'title' => 'Dhaka Home Nursing Agency',
+                        'website' => 'https://dhakahomenursing.com',
+                        'address' => 'Banani, Dhaka',
+                        'phoneNumber' => '+8801700002222',
+                        'rating' => 4.7,
+                        'ratingCount' => 55,
+                        'category' => 'Nursing agency',
+                        'cid' => 'dhn-2',
+                    ],
+                ],
+            ], 200),
+            'https://carematebd.com*' => Http::response('<html><head><title>CareMate BD - Home Caregiver & Nursing</title></head><body><h1>CareMate BD</h1></body></html>', 200),
+            'https://caregiverservicebd.com*' => Http::response('<html><head><title>Caregiver Service in Dhaka</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Caregiver Service BD"}</script></head><body><iframe src="https://www.google.com/maps/embed?pb=1"></iframe><a href="tel:+8801700001111">Call</a></body></html>', 200),
+            '*' => Http::response('<html><head><title>Nursing Dhaka</title></head><body></body></html>', 200),
+        ]);
+
+        $res = $this->actingAs($this->user)
+            ->withHeaders($this->authHeaders())
+            ->postJson("/api/v1/websites/{$this->website->id}/local-seo/competitor-gaps/analyze", [
+                'keyword' => 'CareMate BD',
+                'city' => 'Dhaka',
+                'country' => 'US',
+                'auto_push_action_plan' => true,
+            ]);
+
+        $res->assertOk()
+            ->assertJsonPath('data.country', 'BD')
+            ->assertJsonPath('data.keyword_auto_adjusted', true)
+            ->assertJsonPath('data.category_advice.recommended_primary_category', 'Home health care service');
+
+        // Verify tracked rival caregiverservicebd.com is enriched (no longer blank)
+        $rival = LocalCompetitor::where('website_id', $this->website->id)
+            ->where('domain', 'caregiverservicebd.com')
+            ->first();
+        $this->assertNotNull($rival);
+        $this->assertEquals('Home health care service', $rival->primary_category);
+        $this->assertEquals(84, $rival->review_count);
+        $this->assertTrue((bool) $rival->has_local_schema);
+        $this->assertTrue((bool) $rival->has_embedded_map);
+
+        // Verify GBP Category Gap NEVER contains placeholder text and includes exact recommended categories & competitor breakdown
+        $catGap = LocalSeoGap::where('website_id', $this->website->id)
+            ->where('gap_key', 'gbp_category_gap')
+            ->first();
+        $this->assertNotNull($catGap);
+        $this->assertStringNotContainsString('Primary GBP category not configured', $catGap->competitor_benchmark);
+        $this->assertStringContainsString('Home health care service', $catGap->title);
+        $this->assertStringContainsString('Home health care service', $catGap->how_to_solve);
+        $this->assertEquals('Home health care service', $catGap->evidence['recommended_primary_category'] ?? null);
+        $this->assertNotEmpty($catGap->evidence['recommended_secondary_categories'] ?? []);
+        $this->assertNotEmpty($catGap->evidence['competitor_category_breakdown'] ?? []);
     }
 }

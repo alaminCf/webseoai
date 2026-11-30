@@ -13,6 +13,11 @@ import {
   XCircle,
   Grid3X3,
   Zap,
+  Copy,
+  ExternalLink,
+  Wand2,
+  ArrowRight,
+  Tag,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
@@ -20,11 +25,23 @@ import { Website } from '@/types';
 import { COUNTRIES } from '../keywords/types';
 import {
   LocalBusinessProfile,
+  LocalCategoryAdvice,
   LocalCompetitor,
   LocalGeogridScan,
   LocalSeoGap,
   SEVERITY_STYLES,
 } from './types';
+
+const CITY_COUNTRY_HINTS: Record<string, string> = {
+  dhaka: 'BD', chattogram: 'BD', chittagong: 'BD', sylhet: 'BD', khulna: 'BD', rajshahi: 'BD',
+  gulshan: 'BD', banani: 'BD', dhanmondi: 'BD', uttara: 'BD', mirpur: 'BD',
+  london: 'GB', manchester: 'GB', birmingham: 'GB',
+  mumbai: 'IN', delhi: 'IN', bengaluru: 'IN', bangalore: 'IN', kolkata: 'IN', hyderabad: 'IN',
+  dubai: 'AE', 'abu dhabi': 'AE',
+  toronto: 'CA', vancouver: 'CA', montreal: 'CA',
+  sydney: 'AU', melbourne: 'AU',
+  singapore: 'SG', 'kuala lumpur': 'MY', karachi: 'PK', lahore: 'PK', islamabad: 'PK',
+};
 
 /* ============================================================================
  * SECTION 3: COMPETITOR LOCAL SEO GAP ANALYSIS & AUTO-FIX ACTION PLAN
@@ -33,12 +50,14 @@ export function LocalCompetitorGapsTab({
   website,
   profile,
   onRefreshOverview,
+  onSwitchTab,
   onNavigateToActionPlan,
   onNavigateToContent,
 }: {
   website: Website;
   profile: LocalBusinessProfile | null;
   onRefreshOverview: () => void;
+  onSwitchTab?: (tab: string) => void;
   onNavigateToActionPlan?: () => void;
   onNavigateToContent?: () => void;
 }) {
@@ -50,20 +69,28 @@ export function LocalCompetitorGapsTab({
 
   const [competitors, setCompetitors] = useState<LocalCompetitor[]>([]);
   const [gaps, setGaps] = useState<LocalSeoGap[]>([]);
+  const [categoryAdvice, setCategoryAdvice] = useState<LocalCategoryAdvice | null>(null);
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
+  const [applyingCategories, setApplyingCategories] = useState(false);
   const [pushingAll, setPushingAll] = useState(false);
   const [severityFilter, setSeverityFilter] = useState<string>('');
+  const [keywordInitialized, setKeywordInitialized] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get<{ competitors: LocalCompetitor[]; gaps: LocalSeoGap[] }>(
-        `/websites/${website.id}/local-seo/competitor-gaps`
-      );
+      const res = await api.get<{
+        competitors: LocalCompetitor[];
+        gaps: LocalSeoGap[];
+        category_advice?: LocalCategoryAdvice;
+      }>(`/websites/${website.id}/local-seo/competitor-gaps`);
       if (res.success && res.data) {
         setCompetitors(res.data.competitors);
         setGaps(res.data.gaps);
+        if (res.data.category_advice) {
+          setCategoryAdvice(res.data.category_advice);
+        }
       }
     } finally {
       setLoading(false);
@@ -76,21 +103,87 @@ export function LocalCompetitorGapsTab({
 
   useEffect(() => {
     if (profile) {
-      if (!keyword) setKeyword(profile.primary_category || profile.services_offered?.[0] || website.name);
       if (!city && profile.city) setCity(profile.city);
       if (profile.country) setCountry(profile.country);
+      if (!keywordInitialized) {
+        const smartDefault =
+          profile.primary_category ||
+          profile.services_offered?.[0] ||
+          categoryAdvice?.recommended_service_keyword ||
+          '';
+        if (smartDefault) {
+          setKeyword(smartDefault);
+          setKeywordInitialized(true);
+        }
+      }
     }
-  }, [profile, keyword, city, website.name]);
+  }, [profile, categoryAdvice, city, keywordInitialized]);
+
+  const handleCityChange = (val: string) => {
+    setCity(val);
+    const lower = val.trim().toLowerCase();
+    for (const [cityKey, cc] of Object.entries(CITY_COUNTRY_HINTS)) {
+      if (lower === cityKey || lower.includes(cityKey)) {
+        setCountry(cc);
+        break;
+      }
+    }
+  };
+
+  const handleApplyRecommendedCategories = async (
+    primaryCat: string,
+    secondaryCats: string[],
+    schemaType?: string,
+    gapId?: number
+  ) => {
+    if (!primaryCat) return;
+    setApplyingCategories(true);
+    try {
+      const res = await api.put(`/websites/${website.id}/local-seo/profile`, {
+        primary_category: primaryCat,
+        secondary_categories: secondaryCats,
+        ...(schemaType ? { schema_type: schemaType } : {}),
+        ...(city.trim() ? { city: city.trim() } : {}),
+        country,
+      });
+      if (res.success) {
+        if (gapId) {
+          await api.patch(`/websites/${website.id}/local-seo/gaps/${gapId}`, { status: 'resolved' });
+        }
+        toast.success(`Applied "${primaryCat}" + ${secondaryCats.length} secondary GBP categories to your Local Profile!`);
+        setKeyword(primaryCat);
+        await loadData();
+        onRefreshOverview();
+      } else {
+        toast.error(res.error?.message || 'Could not update Local Business Profile.');
+      }
+    } finally {
+      setApplyingCategories(false);
+    }
+  };
+
+  const copySnippet = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copied to clipboard!`);
+    } catch {
+      toast.error('Clipboard copy failed.');
+    }
+  };
 
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
     setAnalyzing(true);
     try {
       const res = await api.post<{
+        keyword_analyzed?: string;
+        keyword_auto_adjusted?: boolean;
+        country?: string;
         competitors_analyzed: number;
         gaps_found: number;
         pushed_to_action_plan: number;
         places_error?: string | null;
+        category_advice?: LocalCategoryAdvice;
       }>(`/websites/${website.id}/local-seo/competitor-gaps/analyze`, {
         keyword: keyword.trim() || undefined,
         city: city.trim() || undefined,
@@ -99,12 +192,24 @@ export function LocalCompetitorGapsTab({
       });
 
       if (res.success && res.data) {
+        if (res.data.keyword_analyzed) {
+          setKeyword(res.data.keyword_analyzed);
+        }
+        if (res.data.country) {
+          setCountry(res.data.country);
+        }
+        if (res.data.category_advice) {
+          setCategoryAdvice(res.data.category_advice);
+        }
         toast.success(
-          `Benchmarked ${res.data.competitors_analyzed} local competitor(s), found ${res.data.gaps_found} gap(s)` +
+          `Benchmarked ${res.data.competitors_analyzed} local competitor(s) for "${res.data.keyword_analyzed || keyword}", found ${res.data.gaps_found} gap(s)` +
             (res.data.pushed_to_action_plan > 0
               ? ` & auto-added ${res.data.pushed_to_action_plan} fix plan(s) to SEO Action Plan!`
               : '!')
         );
+        if (res.data.keyword_auto_adjusted && res.data.keyword_analyzed) {
+          toast.info(`Switched search from brand name to service keyword "${res.data.keyword_analyzed}" so Google Maps rivals could be benchmarked accurately.`);
+        }
         if (res.data.places_error) {
           toast.info(`Google Places note: ${res.data.places_error}`);
         }
@@ -189,11 +294,14 @@ export function LocalCompetitorGapsTab({
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div className="md:col-span-2">
-            <label className="block text-[11px] text-zinc-400 mb-1">Primary Local Service / Keyword</label>
+            <label className="block text-[11px] text-zinc-400 mb-1">
+              Primary Local Service / Keyword{' '}
+              <span className="text-zinc-500 font-normal">(use your service, not brand name)</span>
+            </label>
             <input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="e.g. home nursing care, dental clinic, emergency plumber"
+              placeholder="Leave blank to auto-detect (e.g. home nursing care, caregiver service, dental clinic)"
               className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-zinc-100"
             />
           </div>
@@ -201,7 +309,7 @@ export function LocalCompetitorGapsTab({
             <label className="block text-[11px] text-zinc-400 mb-1">Target City / Area</label>
             <input
               value={city}
-              onChange={(e) => setCity(e.target.value)}
+              onChange={(e) => handleCityChange(e.target.value)}
               placeholder="e.g. Dhaka, Singapore, London"
               className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-zinc-100"
             />
@@ -230,6 +338,55 @@ export function LocalCompetitorGapsTab({
         </div>
       </form>
 
+      {/* Recommended Official GBP Category Intelligence Banner */}
+      {categoryAdvice && categoryAdvice.recommended_primary_category && (
+        <div className="bg-emerald-950/20 border border-emerald-500/30 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+              <Tag className="w-3.5 h-3.5" />
+              Recommended Google Business Profile Categories for {profile?.business_name || website.name}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-zinc-400">Primary:</span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold">
+                {categoryAdvice.recommended_primary_category}
+              </span>
+              {categoryAdvice.recommended_secondary_categories.length > 0 && (
+                <>
+                  <span className="text-zinc-400 ml-1">Secondary:</span>
+                  {categoryAdvice.recommended_secondary_categories.map((sec) => (
+                    <span
+                      key={sec}
+                      className="px-2 py-0.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 text-[11px]"
+                    >
+                      {sec}
+                    </span>
+                  ))}
+                </>
+              )}
+            </div>
+            <p className="text-[11px] text-zinc-400">{categoryAdvice.recommendation_reason}</p>
+          </div>
+          {!profile?.primary_category && (
+            <button
+              type="button"
+              disabled={applyingCategories}
+              onClick={() =>
+                handleApplyRecommendedCategories(
+                  categoryAdvice.recommended_primary_category,
+                  categoryAdvice.recommended_secondary_categories,
+                  categoryAdvice.recommended_schema_type
+                )
+              }
+              className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold shadow"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              {applyingCategories ? 'Applying...' : 'Apply to Local Profile (1-Click)'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Head-to-Head Local Pack Competitors Table */}
       {competitors.length > 0 && (
         <div className="bg-zinc-900/70 border border-zinc-800 rounded-2xl overflow-hidden">
@@ -243,30 +400,57 @@ export function LocalCompetitorGapsTab({
                 <tr>
                   <th className="text-left px-4 py-2.5">Map Rank</th>
                   <th className="text-left px-3 py-2.5">Competitor Business</th>
-                  <th className="text-left px-3 py-2.5">Category</th>
+                  <th className="text-left px-3 py-2.5">GBP Category</th>
                   <th className="text-right px-3 py-2.5">Rating</th>
                   <th className="text-right px-3 py-2.5">Reviews</th>
                   <th className="text-center px-3 py-2.5">Local Schema</th>
                   <th className="text-center px-3 py-2.5">Map Embed</th>
-                  <th className="text-left px-4 py-2.5">Key Strengths / Gaps</th>
+                  <th className="text-left px-4 py-2.5">Strengths &amp; Weaknesses</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/60">
                 {competitors.map((c) => (
                   <tr key={c.id} className="hover:bg-zinc-800/30">
                     <td className="px-4 py-2.5 font-mono font-bold text-emerald-400">
-                      {c.avg_map_position !== null ? `#${c.avg_map_position}` : '—'}
+                      {c.avg_map_position !== null ? (
+                        `#${c.avg_map_position}`
+                      ) : (
+                        <span className="text-[10px] font-sans font-medium text-zinc-500">Not in Top 10</span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
-                      <div className="font-semibold text-zinc-100">{c.business_name}</div>
+                      <div className="font-semibold text-zinc-100 flex items-center gap-1.5">
+                        <span>{c.business_name}</span>
+                        {c.gbp_maps_url && (
+                          <a
+                            href={c.gbp_maps_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="View on Google Maps"
+                            className="text-emerald-400 hover:text-emerald-300"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
                       <div className="text-[10px] text-zinc-500">{c.domain || c.address || '—'}</div>
                     </td>
-                    <td className="px-3 py-2.5 text-zinc-300">{c.primary_category || '—'}</td>
+                    <td className="px-3 py-2.5">
+                      {c.primary_category ? (
+                        <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[11px] font-medium">
+                          {c.primary_category}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-400 text-[10px]">
+                          No GBP Found
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-2.5 text-right font-mono text-amber-400">
-                      {c.rating !== null ? `${c.rating}★` : '—'}
+                      {c.rating !== null ? `${c.rating}★` : <span className="text-zinc-500 font-sans text-[10px]">N/A</span>}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono text-zinc-200">
-                      {c.review_count !== null ? c.review_count.toLocaleString() : '—'}
+                      {c.review_count !== null ? c.review_count.toLocaleString() : <span className="text-zinc-500 font-sans text-[10px]">0 / N/A</span>}
                     </td>
                     <td className="px-3 py-2.5 text-center">
                       {c.has_local_schema === true ? (
@@ -274,7 +458,7 @@ export function LocalCompetitorGapsTab({
                       ) : c.has_local_schema === false ? (
                         <XCircle className="w-4 h-4 text-rose-400 inline" />
                       ) : (
-                        <span className="text-zinc-600">—</span>
+                        <span className="text-zinc-500 text-[10px]">Pending</span>
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-center">
@@ -283,11 +467,19 @@ export function LocalCompetitorGapsTab({
                       ) : c.has_embedded_map === false ? (
                         <XCircle className="w-4 h-4 text-rose-400 inline" />
                       ) : (
-                        <span className="text-zinc-600">—</span>
+                        <span className="text-zinc-500 text-[10px]">Pending</span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 text-[11px] text-zinc-400 max-w-xs">
-                      {(c.strengths || []).slice(0, 2).join(' • ') || '—'}
+                    <td className="px-4 py-2.5 text-[11px] max-w-xs space-y-1">
+                      {(c.strengths || []).slice(0, 2).map((s, idx) => (
+                        <div key={`s-${idx}`} className="text-emerald-300/90">+ {s}</div>
+                      ))}
+                      {(c.weaknesses || []).slice(0, 2).map((w, idx) => (
+                        <div key={`w-${idx}`} className="text-rose-300/80">− {w}</div>
+                      ))}
+                      {(!c.strengths?.length && !c.weaknesses?.length) && (
+                        <span className="text-zinc-500">Re-run Analyze to inspect site &amp; GBP</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -335,89 +527,277 @@ export function LocalCompetitorGapsTab({
             Click &ldquo;Analyze Competitors &amp; Generate Fixes&rdquo; above to run a complete Local SEO competitive gap audit.
           </div>
         ) : (
-          visibleGaps.map((gap) => (
-            <div key={gap.id} className="bg-zinc-900/75 border border-zinc-800 rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${SEVERITY_STYLES[gap.severity]}`}>
-                      {gap.severity}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-zinc-800 text-[10px] font-bold text-zinc-200">{gap.priority}</span>
-                    <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-[10px] text-zinc-400 uppercase">
-                      {gap.gap_category.replace(/_/g, ' ')}
-                    </span>
-                    <span className="text-[10px] text-zinc-500 uppercase">Effort: {gap.effort}</span>
+          visibleGaps.map((gap) => {
+            const ev = (gap.evidence || {}) as Record<string, unknown>;
+            const recPrimary = typeof ev.recommended_primary_category === 'string' ? ev.recommended_primary_category : '';
+            const recSecondaries = Array.isArray(ev.recommended_secondary_categories)
+              ? (ev.recommended_secondary_categories as string[])
+              : [];
+            const recSchema = typeof ev.recommended_schema_type === 'string' ? ev.recommended_schema_type : undefined;
+            const compBreakdown = Array.isArray(ev.competitor_category_breakdown)
+              ? (ev.competitor_category_breakdown as Array<{
+                  business_name: string;
+                  primary_category: string | null;
+                  rating: number | null;
+                  review_count: number | null;
+                }>)
+              : [];
+            const recTitleTag = typeof ev.recommended_title_tag === 'string' ? ev.recommended_title_tag : '';
+            const recH1 = typeof ev.recommended_h1 === 'string' ? ev.recommended_h1 : '';
+            const reviewScript = typeof ev.review_request_template === 'string' ? ev.review_request_template : '';
+
+            return (
+              <div key={gap.id} className="bg-zinc-900/75 border border-zinc-800 rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${SEVERITY_STYLES[gap.severity]}`}>
+                        {gap.severity}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-zinc-800 text-[10px] font-bold text-zinc-200">{gap.priority}</span>
+                      <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-[10px] text-zinc-400 uppercase">
+                        {gap.gap_category.replace(/_/g, ' ')}
+                      </span>
+                      <span className="text-[10px] text-zinc-500 uppercase">Effort: {gap.effort}</span>
+                    </div>
+                    <h4 className="text-sm font-bold text-zinc-100">{gap.title}</h4>
                   </div>
-                  <h4 className="text-sm font-bold text-zinc-100">{gap.title}</h4>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      value={gap.status}
+                      onChange={(e) => handleStatusChange(gap.id, e.target.value)}
+                      className="px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-700 text-xs text-zinc-200"
+                    >
+                      <option value="open">Open</option>
+                      <option value="in_progress">In Progress</option>
+                      <option value="resolved">Resolved</option>
+                      <option value="dismissed">Dismissed</option>
+                    </select>
+                    <button
+                      onClick={() => handlePushSingle(gap)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      {gap.saved_recommendation_id ? 'In Action Plan ✓' : 'Send to Action Plan'}
+                    </button>
+                    {gap.gap_category === 'local_schema' && onSwitchTab && (
+                      <button
+                        onClick={() => onSwitchTab('schema')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                      >
+                        Open Schema Generator <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    {gap.gap_category === 'citations_nap' && onSwitchTab && (
+                      <button
+                        onClick={() => onSwitchTab('citations')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                      >
+                        Open Citations Manager <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    {gap.gap_category === 'local_landing_pages' && (
+                      <>
+                        {onSwitchTab && (
+                          <button
+                            onClick={() => onSwitchTab('landing_pages')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                          >
+                            Local Pages <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleSendStudio(gap)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          Content Studio
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <select
-                    value={gap.status}
-                    onChange={(e) => handleStatusChange(gap.id, e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-700 text-xs text-zinc-200"
-                  >
-                    <option value="open">Open</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="resolved">Resolved</option>
-                    <option value="dismissed">Dismissed</option>
-                  </select>
-                  <button
-                    onClick={() => handlePushSingle(gap)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                    {gap.saved_recommendation_id ? 'In Action Plan ✓' : 'Send to Action Plan'}
-                  </button>
-                  {gap.gap_category === 'local_landing_pages' && (
-                    <button
-                      onClick={() => handleSendStudio(gap)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      Content Studio
-                    </button>
+                {/* Side-by-side Reality vs Competitor Benchmark */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-rose-950/20 border border-rose-500/20">
+                    <div className="text-[10px] font-bold text-rose-400 uppercase mb-1">Your Current State</div>
+                    <p className="text-zinc-300">{gap.your_current_state}</p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-sky-950/20 border border-sky-500/20">
+                    <div className="text-[10px] font-bold text-sky-400 uppercase mb-1">Competitor Benchmark</div>
+                    <p className="text-zinc-300">{gap.competitor_benchmark}</p>
+                  </div>
+                </div>
+
+                {/* Category Gap Specific: Exact Recommended Primary + Secondary Categories + Competitor Breakdown + 1-Click Apply */}
+                {gap.gap_category === 'categories' && recPrimary && (
+                  <div className="p-4 rounded-xl bg-zinc-950/90 border border-emerald-500/30 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-emerald-400 uppercase flex items-center gap-1.5">
+                        <Tag className="w-3.5 h-3.5" />
+                        Exact Recommended GBP Categories for Your Business
+                      </div>
+                      {ev.can_auto_apply !== false && (
+                        <button
+                          type="button"
+                          disabled={applyingCategories}
+                          onClick={() => handleApplyRecommendedCategories(recPrimary, recSecondaries, recSchema, gap.id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold"
+                        >
+                          <Wand2 className="w-3.5 h-3.5" />
+                          {applyingCategories ? 'Applying...' : 'Apply Recommended Categories to Profile'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-1.5">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">Recommended Primary Category</div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs">
+                            {recPrimary}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copySnippet(recPrimary, 'Primary GBP Category')}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200"
+                          >
+                            <Copy className="w-3 h-3" /> Copy
+                          </button>
+                        </div>
+                        {typeof ev.recommendation_reason === 'string' && ev.recommendation_reason && (
+                          <p className="text-[11px] text-zinc-400 pt-1">{ev.recommendation_reason}</p>
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-1.5">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">Recommended Secondary Categories</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {recSecondaries.length > 0 ? (
+                            recSecondaries.map((sec) => (
+                              <span
+                                key={sec}
+                                className="px-2.5 py-1 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-200 text-[11px] font-medium"
+                              >
+                                {sec}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-zinc-500 text-[11px]">Add 2–4 specific service subcategories</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {compBreakdown.length > 0 && (
+                      <div className="pt-1 space-y-1.5">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">
+                          What Your Benchmarked Competitors Use on Google Maps
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {compBreakdown.map((cb, idx) => (
+                            <div
+                              key={idx}
+                              className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] flex items-center gap-1.5"
+                            >
+                              <span className="font-semibold text-zinc-200">{cb.business_name}:</span>
+                              {cb.primary_category ? (
+                                <span className="text-sky-300 font-medium">{cb.primary_category}</span>
+                              ) : (
+                                <span className="text-zinc-500">No GBP listing found</span>
+                              )}
+                              {cb.rating !== null && (
+                                <span className="text-amber-400 font-mono text-[10px]">
+                                  ({cb.rating}★{cb.review_count ? `, ${cb.review_count}` : ''})
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* On-Page Local Geo Signals Copy-Ready Title & H1 */}
+                {(recTitleTag || recH1) && (
+                  <div className="p-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800 space-y-2 text-xs">
+                    <div className="text-[10px] uppercase font-bold text-emerald-400">Ready-to-Use Local On-Page Copy</div>
+                    {recTitleTag && (
+                      <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-zinc-900 border border-zinc-800">
+                        <span className="font-mono text-[11px] text-zinc-200">&lt;title&gt;{recTitleTag}&lt;/title&gt;</span>
+                        <button
+                          type="button"
+                          onClick={() => copySnippet(recTitleTag, 'Recommended Title Tag')}
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200"
+                        >
+                          <Copy className="w-3 h-3" /> Copy
+                        </button>
+                      </div>
+                    )}
+                    {recH1 && (
+                      <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-zinc-900 border border-zinc-800">
+                        <span className="font-mono text-[11px] text-zinc-200">&lt;h1&gt;{recH1}&lt;/h1&gt;</span>
+                        <button
+                          type="button"
+                          onClick={() => copySnippet(recH1, 'Recommended H1')}
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200"
+                        >
+                          <Copy className="w-3 h-3" /> Copy
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Reviews Gap Copy-Ready WhatsApp / SMS Review Request Template */}
+                {reviewScript && (
+                  <div className="p-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase font-bold text-emerald-400">
+                        Ready-to-Send WhatsApp / SMS Review Request Script
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copySnippet(reviewScript, 'Review Request Script')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200"
+                      >
+                        <Copy className="w-3 h-3" /> Copy Script
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-zinc-300 italic bg-zinc-900 p-2.5 rounded-lg border border-zinc-800">
+                      &ldquo;{reviewScript}&rdquo;
+                    </p>
+                  </div>
+                )}
+
+                {/* Complete Ready-to-Execute Solution Playbook */}
+                <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/25 space-y-2.5 text-xs">
+                  <div>
+                    <div className="text-[10px] font-bold text-emerald-400 uppercase mb-0.5">How to Solve This Gap</div>
+                    <p className="text-zinc-200 leading-relaxed">{gap.how_to_solve}</p>
+                  </div>
+                  {gap.step_by_step_plan && gap.step_by_step_plan.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="text-[10px] font-bold text-zinc-400 uppercase">Step-by-Step Execution Checklist</div>
+                      <ol className="space-y-1 list-decimal list-inside text-zinc-300">
+                        {gap.step_by_step_plan.map((step, i) => (
+                          <li key={i} className="leading-relaxed">{step}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+                  {gap.expected_impact && (
+                    <div className="text-[11px] text-emerald-300/90 pt-1">
+                      <strong>Expected Impact:</strong> {gap.expected_impact}
+                    </div>
                   )}
                 </div>
               </div>
-
-              {/* Side-by-side Reality vs Competitor Benchmark */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-xl bg-rose-950/20 border border-rose-500/20">
-                  <div className="text-[10px] font-bold text-rose-400 uppercase mb-1">Your Current State</div>
-                  <p className="text-zinc-300">{gap.your_current_state}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-sky-950/20 border border-sky-500/20">
-                  <div className="text-[10px] font-bold text-sky-400 uppercase mb-1">Competitor Benchmark</div>
-                  <p className="text-zinc-300">{gap.competitor_benchmark}</p>
-                </div>
-              </div>
-
-              {/* Complete Ready-to-Execute Solution Playbook */}
-              <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/25 space-y-2.5 text-xs">
-                <div>
-                  <div className="text-[10px] font-bold text-emerald-400 uppercase mb-0.5">How to Solve This Gap</div>
-                  <p className="text-zinc-200 leading-relaxed">{gap.how_to_solve}</p>
-                </div>
-                {gap.step_by_step_plan && gap.step_by_step_plan.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="text-[10px] font-bold text-zinc-400 uppercase">Step-by-Step Execution Checklist</div>
-                    <ol className="space-y-1 list-decimal list-inside text-zinc-300">
-                      {gap.step_by_step_plan.map((step, i) => (
-                        <li key={i} className="leading-relaxed">{step}</li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
-                {gap.expected_impact && (
-                  <div className="text-[11px] text-emerald-300/90 pt-1">
-                    <strong>Expected Impact:</strong> {gap.expected_impact}
-                  </div>
-                )}
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

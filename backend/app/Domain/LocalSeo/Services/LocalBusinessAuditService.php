@@ -33,8 +33,10 @@ class LocalBusinessAuditService
         'FinancialService',
     ];
 
-    public function __construct(private LocalPlacesProviderService $placesProvider)
-    {
+    public function __construct(
+        private LocalPlacesProviderService $placesProvider,
+        private LocalBusinessCategoryAdvisor $categoryAdvisor
+    ) {
     }
 
     /**
@@ -44,11 +46,17 @@ class LocalBusinessAuditService
     {
         $existing = LocalBusinessProfile::where('website_id', $website->id)->first();
         if ($existing) {
+            // Auto-heal mismatched default US country when city or domain clearly points to another country (e.g., Dhaka -> BD)
+            $resolvedCountry = $this->categoryAdvisor->resolveCountry($existing->city, $website->domain, $existing->country);
+            if ($resolvedCountry !== strtoupper((string) $existing->country)) {
+                $existing->update(['country' => $resolvedCountry]);
+                $existing->refresh();
+            }
             return $existing;
         }
 
         $ctx = $website->contextProfile;
-        $country = strtoupper($website->target_country ?: 'US');
+        $country = $this->categoryAdvisor->resolveCountry(null, $website->domain, $website->target_country ?: 'US');
         $majorCity = CountryCatalog::majorCity($country) ?: null;
 
         return LocalBusinessProfile::create([
@@ -61,7 +69,9 @@ class LocalBusinessAuditService
             'website_url' => $website->target_url ?: "https://{$website->domain}",
             'description' => $ctx?->business_description,
             'service_areas' => $majorCity ? [$majorCity] : [],
-            'services_offered' => is_array($ctx?->core_topics ?? null) ? array_slice($ctx->core_topics, 0, 8) : [],
+            'services_offered' => $ctx?->products_and_services
+                ? array_slice(array_values(array_filter(array_map('trim', explode(',', (string) $ctx->products_and_services)))), 0, 8)
+                : [],
         ]);
     }
 

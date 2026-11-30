@@ -194,6 +194,7 @@ export function LocalSeoView({
           website={website}
           profile={overview?.profile || null}
           onRefreshOverview={loadOverview}
+          onSwitchTab={setActiveSection}
           onNavigateToActionPlan={onNavigateToActionPlan}
           onNavigateToContent={onNavigateToContent}
         />
