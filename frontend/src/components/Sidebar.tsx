@@ -23,6 +23,7 @@ import {
   FileDown,
   KeyRound,
   MapPin,
+  Wrench,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { ThemeToggle } from './ThemeToggle';
@@ -56,6 +57,7 @@ export function Sidebar({
     { id: 'websites', label: 'My Websites', icon: Globe },
     { id: 'action_plan', label: 'SEO Action Plan', icon: Sparkles, badge: 'AI' },
     { id: 'audits', label: 'Site Audit', icon: Activity },
+    { id: 'tech_onpage', label: 'Technical & On-Page', icon: Wrench, badge: 'PRO' },
     { id: 'keyword_research', label: 'Keyword Research', icon: KeyRound, badge: 'AI' },
     { id: 'local_seo', label: 'Local SEO', icon: MapPin, badge: 'LOCAL' },
     { id: 'competitors', label: 'Competitor Analysis', icon: Target, badge: 'NEW' },

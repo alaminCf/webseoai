@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\ClientManagementController;
 use App\Http\Controllers\Api\V1\CompetitorAnalysisController;
 use App\Http\Controllers\Api\V1\LiveTrafficController;
 use App\Http\Controllers\Api\V1\LocalSeoController;
+use App\Http\Controllers\Api\V1\TechnicalOnPageSeoController;
 use App\Http\Controllers\Api\V1\RankCheckerController;
 use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\WhiteLabelReportController;
@@ -341,6 +342,33 @@ Route::prefix('v1')->group(function () {
                 Route::get('/landing-pages', [LocalSeoController::class, 'listLandingPages']);
                 Route::post('/landing-pages/generate', [LocalSeoController::class, 'generateLandingPages'])->middleware('org.role:editor');
                 Route::post('/landing-pages/{landingPage}/send-content-studio', [LocalSeoController::class, 'sendLandingPageToStudio'])->middleware('org.role:editor');
+            });
+
+            // Phase 11: Advanced Technical SEO & On-Page SEO Optimizer Suite
+            Route::prefix('/websites/{website}/tech-onpage')->group(function () {
+                Route::get('/overview', [TechnicalOnPageSeoController::class, 'overview']);
+
+                Route::get('/cwv', [TechnicalOnPageSeoController::class, 'listCwvAudits']);
+                Route::post('/cwv/run', [TechnicalOnPageSeoController::class, 'runCwvAudit'])->middleware(['org.role:editor', 'throttle:15,1']);
+                Route::post('/cwv/{audit}/push-action-plan', [TechnicalOnPageSeoController::class, 'pushCwvToActionPlan'])->middleware('org.role:editor');
+
+                Route::get('/onpage', [TechnicalOnPageSeoController::class, 'listOnPageAudits']);
+                Route::post('/onpage/analyze', [TechnicalOnPageSeoController::class, 'runOnPageAudit'])->middleware(['org.role:editor', 'throttle:15,1']);
+                Route::post('/onpage/{audit}/push-action-plan', [TechnicalOnPageSeoController::class, 'pushOnPageToActionPlan'])->middleware('org.role:editor');
+                Route::post('/onpage/{audit}/send-content-studio', [TechnicalOnPageSeoController::class, 'sendOnPageToContentStudio'])->middleware('org.role:editor');
+
+                Route::get('/internal-links', [TechnicalOnPageSeoController::class, 'listInternalLinks']);
+                Route::post('/internal-links/scan', [TechnicalOnPageSeoController::class, 'scanInternalLinks'])->middleware('org.role:editor');
+                Route::patch('/internal-links/{suggestion}', [TechnicalOnPageSeoController::class, 'updateInternalLinkStatus'])->middleware('org.role:editor');
+                Route::post('/internal-links/{suggestion}/push-action-plan', [TechnicalOnPageSeoController::class, 'pushInternalLinkToActionPlan'])->middleware('org.role:editor');
+                Route::post('/internal-links/push-all-action-plan', [TechnicalOnPageSeoController::class, 'pushAllInternalLinksToActionPlan'])->middleware('org.role:editor');
+
+                Route::get('/schemas', [TechnicalOnPageSeoController::class, 'listSchemas']);
+                Route::post('/schemas/generate', [TechnicalOnPageSeoController::class, 'generateSchema'])->middleware('org.role:editor');
+                Route::delete('/schemas/{template}', [TechnicalOnPageSeoController::class, 'destroySchema'])->middleware('org.role:editor');
+                Route::post('/schemas/validate-url', [TechnicalOnPageSeoController::class, 'validateLiveSchemaUrl'])->middleware(['org.role:editor', 'throttle:20,1']);
+
+                Route::post('/robots-sitemap/inspect', [TechnicalOnPageSeoController::class, 'inspectRobotsSitemap'])->middleware(['org.role:editor', 'throttle:20,1']);
             });
 
             // Phase 5: CMS Integrations and Safe SEO Execution
