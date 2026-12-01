@@ -38,7 +38,8 @@ export function IntegrationsModal({
   const [customUsername, setCustomUsername] = useState('');
   const [customPassword, setCustomPassword] = useState('');
   const [customLoginUrl, setCustomLoginUrl] = useState('');
-  const [showAdvancedCustom, setShowAdvancedCustom] = useState(false);
+  const [customBlogPostUrl, setCustomBlogPostUrl] = useState('');
+  const [showAdvancedCustom, setShowAdvancedCustom] = useState(true);
 
   // Optional Advanced Webhook fields
   const [customUseApiKey, setCustomUseApiKey] = useState(false);
@@ -71,6 +72,9 @@ export function IntegrationsModal({
           } else if (typeof existingCustom.metadata.endpoint_url === 'string') {
             setCustomLoginUrl(existingCustom.metadata.endpoint_url);
           }
+          if (typeof existingCustom.metadata.blog_post_url === 'string') {
+            setCustomBlogPostUrl(existingCustom.metadata.blog_post_url);
+          }
         }
       }
     } finally {
@@ -82,10 +86,11 @@ export function IntegrationsModal({
     if (isOpen && website) {
       setCustomUsername('');
       setCustomPassword('');
-      setCustomLoginUrl(`https://${website.domain}/admin`);
+      setCustomLoginUrl(`https://${website.domain}/admin/login`);
+      setCustomBlogPostUrl(`https://${website.domain}/admin/blogs`);
       setCustomUseApiKey(false);
       setCustomApiKey('');
-      setShowAdvancedCustom(false);
+      setShowAdvancedCustom(true);
       setShopifyDomain(website.domain);
       loadIntegrations();
     }
@@ -116,6 +121,7 @@ export function IntegrationsModal({
             username: customUsername.trim(),
             password: customPassword,
             login_url: customLoginUrl.trim() || website.target_url,
+            blog_post_url: customBlogPostUrl.trim(),
           };
 
       const res = await api.post(`/websites/${website.id}/integrations`, {
@@ -372,18 +378,33 @@ export function IntegrationsModal({
         )}
 
         {showAdvancedCustom && !customUseApiKey && (
-          <div>
-            <label className="block text-[11px] font-medium text-zinc-400 mb-1">
-              Admin Login URL (Optional)
-            </label>
-            <input
-              type="url"
-              value={customLoginUrl}
-              onChange={(e) => setCustomLoginUrl(e.target.value)}
-              placeholder={`https://${website.domain}/admin`}
-              disabled={!isVerified}
-              className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 disabled:opacity-50"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                Admin Login URL
+              </label>
+              <input
+                type="url"
+                value={customLoginUrl}
+                onChange={(e) => setCustomLoginUrl(e.target.value)}
+                placeholder={`https://${website.domain}/admin/login`}
+                disabled={!isVerified}
+                className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 disabled:opacity-50"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                Admin Blog Post URL (for 1-Click Blog Publish)
+              </label>
+              <input
+                type="url"
+                value={customBlogPostUrl}
+                onChange={(e) => setCustomBlogPostUrl(e.target.value)}
+                placeholder={`https://${website.domain}/admin/blogs`}
+                disabled={!isVerified}
+                className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 disabled:opacity-50"
+              />
+            </div>
           </div>
         )}
 

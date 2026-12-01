@@ -12,14 +12,19 @@ import {
   Globe,
   Image as ImageIcon,
   Code2,
+  KeyRound,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { BlogPublishingChannel, ContentArticle, Website } from '@/types';
+import { api } from '@/lib/api';
 
 interface PublishBlogModalProps {
   website: Website;
   article: ContentArticle;
   channels: BlogPublishingChannel[];
   onClose: () => void;
+  onChannelsUpdated?: () => Promise<void> | void;
   onPublish: (payload: {
     permission_granted: boolean;
     channel: 'wordpress_rest' | 'shopify_blog' | 'custom_webhook';
@@ -34,11 +39,12 @@ export function PublishBlogModal({
   article,
   channels,
   onClose,
+  onChannelsUpdated,
   onPublish,
 }: PublishBlogModalProps) {
   const connectedChannels = channels.filter((c) => c.connected);
   const [selectedChannel, setSelectedChannel] = useState<'wordpress_rest' | 'shopify_blog' | 'custom_webhook'>(
-    connectedChannels[0]?.id || 'wordpress_rest'
+    connectedChannels[0]?.id || 'custom_webhook'
   );
   const [publishStatus, setPublishStatus] = useState<'publish' | 'draft'>('publish');
   const [uploadBanner, setUploadBanner] = useState(true);
@@ -47,7 +53,59 @@ export function PublishBlogModal({
   const [isPublishing, setIsPublishing] = useState(false);
   const [result, setResult] = useState<{ success: boolean; published_url?: string; message?: string; error?: string } | null>(null);
 
+  // Quick Inline Website Admin Login Connect (directly inside Publish Modal!)
+  const [showAdminConnect, setShowAdminConnect] = useState(connectedChannels.length === 0);
+  const [adminUsername, setAdminUsername] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminLoginUrl, setAdminLoginUrl] = useState(`https://${website.domain}/admin/login`);
+  const [adminBlogPostUrl, setAdminBlogPostUrl] = useState(`https://${website.domain}/admin/blogs`);
+  const [isSavingAdmin, setIsSavingAdmin] = useState(false);
+  const [adminSaveMsg, setAdminSaveMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showFieldGuide, setShowFieldGuide] = useState(false);
+
   const selectedObj = channels.find((c) => c.id === selectedChannel);
+
+  const handleSaveAdminCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminUsername.trim() || !adminPassword.trim()) {
+      setAdminSaveMsg({ type: 'err', text: 'Enter both Admin Username/Email and Admin Password.' });
+      return;
+    }
+    setIsSavingAdmin(true);
+    setAdminSaveMsg(null);
+    try {
+      const res = await api.post(`/websites/${website.id}/integrations`, {
+        provider: 'custom_webhook',
+        credentials: {
+          username: adminUsername.trim(),
+          password: adminPassword,
+          login_url: adminLoginUrl.trim() || `https://${website.domain}/admin/login`,
+          blog_post_url: adminBlogPostUrl.trim(),
+        },
+      });
+      if (res.success) {
+        setAdminSaveMsg({
+          type: 'ok',
+          text: 'Website Admin Panel credentials encrypted & connected! You can publish in 1 click below.',
+        });
+        setAdminPassword('');
+        setSelectedChannel('custom_webhook');
+        setShowAdminConnect(false);
+        if (onChannelsUpdated) {
+          await onChannelsUpdated();
+        }
+      } else {
+        setAdminSaveMsg({
+          type: 'err',
+          text: res.error?.message || 'Could not save credentials. Verify your website ownership first in My Websites.',
+        });
+      }
+    } catch {
+      setAdminSaveMsg({ type: 'err', text: 'Network error saving Admin Login credentials.' });
+    } finally {
+      setIsSavingAdmin(false);
+    }
+  };
 
   const handleConfirm = async () => {
     if (!permissionGranted || !selectedObj?.connected) return;
@@ -87,7 +145,7 @@ export function PublishBlogModal({
         </div>
 
         <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
-          {/* Article Summary */}
+          {/* Article Summary + SEO Bundle Included */}
           <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-3.5 flex items-center gap-3.5">
             {article.banner_image_data ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -97,8 +155,8 @@ export function PublishBlogModal({
                 className="w-24 h-14 rounded-lg object-cover border border-zinc-700 shrink-0"
               />
             ) : (
-              <div className="w-24 h-14 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center text-[10px] text-zinc-500 shrink-0 text-center px-1">
-                No Banner Saved
+              <div className="w-24 h-14 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center text-[10px] text-emerald-400 shrink-0 text-center px-1">
+                Auto Banner Ready
               </div>
             )}
             <div className="min-w-0">
@@ -118,9 +176,20 @@ export function PublishBlogModal({
 
           {/* Connected Channels */}
           <div className="space-y-2">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block">
-              Select Website Blog Publishing Channel
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Select Website Blog Publishing Channel
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowAdminConnect(!showAdminConnect)}
+                className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+              >
+                <KeyRound className="w-3 h-3" />
+                {showAdminConnect ? 'Hide Admin Login Form' : 'Connect Website Admin Login'}
+              </button>
+            </div>
+
             <div className="space-y-2">
               {channels.map((ch) => (
                 <button
@@ -136,17 +205,17 @@ export function PublishBlogModal({
                       : 'bg-zinc-950/60 border-zinc-800/60 opacity-50 cursor-not-allowed'
                   }`}
                 >
-                  <div>
+                  <div className="min-w-0 pr-2">
                     <div className="text-xs font-semibold text-white flex items-center gap-2">
-                      <Globe className="w-3.5 h-3.5 text-emerald-400" />
-                      {ch.name}
+                      <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="truncate">{ch.name}</span>
                     </div>
-                    <div className="text-[11px] text-zinc-400 mt-0.5">
-                      {ch.connected ? ch.target : 'Not connected yet — connect in My Websites → Integrations'}
+                    <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
+                      {ch.connected ? ch.target : 'Not connected yet — connect below or in My Websites → Integrations'}
                     </div>
                   </div>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
                       ch.connected
                         ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                         : 'bg-zinc-800 text-zinc-500'
@@ -157,11 +226,120 @@ export function PublishBlogModal({
                 </button>
               ))}
             </div>
-            {connectedChannels.length === 0 && (
+
+            {/* Inline Quick Website Admin Panel Login Connect Form */}
+            {showAdminConnect && (
+              <form
+                onSubmit={handleSaveAdminCredentials}
+                className="p-4 rounded-xl bg-emerald-950/15 border border-emerald-500/30 space-y-3 mt-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      Connect {website.domain} Admin Panel (Auto-Login Blog Publish)
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Enter your website admin email/username &amp; password (AES-256 encrypted). Our publisher logs into your admin panel automatically and submits the blog post + banner image.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[10px] font-semibold text-zinc-400 block mb-1">Admin Email / Username *</label>
+                    <input
+                      type="text"
+                      required
+                      value={adminUsername}
+                      onChange={(e) => setAdminUsername(e.target.value)}
+                      placeholder={`admin@${website.domain}`}
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-zinc-950 border border-zinc-800 text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-semibold text-zinc-400 block mb-1">Admin Password *</label>
+                    <input
+                      type="password"
+                      required
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      placeholder="••••••••••••"
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-zinc-950 border border-zinc-800 text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-semibold text-zinc-400 block mb-1">Admin Login URL *</label>
+                    <input
+                      type="url"
+                      required
+                      value={adminLoginUrl}
+                      onChange={(e) => setAdminLoginUrl(e.target.value)}
+                      placeholder={`https://${website.domain}/admin/login`}
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-zinc-950 border border-zinc-800 text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-semibold text-zinc-400 block mb-1">Admin Blog Post URL</label>
+                    <input
+                      type="url"
+                      value={adminBlogPostUrl}
+                      onChange={(e) => setAdminBlogPostUrl(e.target.value)}
+                      placeholder={`https://${website.domain}/admin/blogs`}
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-zinc-950 border border-zinc-800 text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Expandable Developer Field Mapping Reference */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowFieldGuide(!showFieldGuide)}
+                    className="text-[11px] text-zinc-400 hover:text-emerald-300 flex items-center gap-1"
+                  >
+                    {showFieldGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    See exact form fields sent to your Admin Blog Post URL
+                  </button>
+                  {showFieldGuide && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] text-zinc-300 font-mono space-y-1">
+                      <div>POST multipart/form-data (with auto CSRF `_token` or Bearer token):</div>
+                      <div className="text-emerald-300">
+                        title, slug, content (HTML), body, meta_title, meta_description, target_keyword, category, tags, status (published|draft), is_published (1|0), json_ld_schema, image / featured_image / banner (PNG file)
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {adminSaveMsg && (
+                  <div
+                    className={`p-2.5 rounded-lg text-[11px] border ${
+                      adminSaveMsg.type === 'ok'
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    }`}
+                  >
+                    {adminSaveMsg.text}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={isSavingAdmin}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 disabled:opacity-50"
+                  >
+                    {isSavingAdmin ? 'Connecting...' : 'Save & Connect Admin Panel'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {connectedChannels.length === 0 && !showAdminConnect && (
               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  No live CMS publishing channel connected yet. Connect your <strong>WordPress REST API</strong>, <strong>Shopify Admin</strong>, or <strong>Custom Blog Webhook</strong> in <strong>My Websites → Integrations</strong> to enable 1-click publishing directly to your blog page.
+                  Click <strong>Connect Website Admin Login</strong> above (or connect WordPress / Shopify in <strong>My Websites → Integrations</strong>) to enable 1-click live blog publishing.
                 </span>
               </div>
             )}
@@ -191,7 +369,7 @@ export function PublishBlogModal({
               }`}
             >
               <div className="text-xs font-bold">Push as CMS Draft</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Saves in your CMS drafts for final check</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Saves in your admin drafts for final check</div>
             </button>
           </div>
 
@@ -204,7 +382,7 @@ export function PublishBlogModal({
                 className="rounded border-zinc-700 bg-zinc-900 text-emerald-500"
               />
               <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
-              Upload Branded Blog Banner as Featured Image (with SEO alt text)
+              Upload Branded 1200×630 Blog Banner as Featured Image (PNG + SEO alt text)
             </label>
             <label className="flex items-center gap-2.5 cursor-pointer">
               <input

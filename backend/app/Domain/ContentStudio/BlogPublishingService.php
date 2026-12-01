@@ -7,6 +7,7 @@ use App\Models\ContentArticle;
 use App\Models\CrawledPage;
 use App\Models\Website;
 use App\Models\WebsiteIntegration;
+use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -88,7 +89,7 @@ class BlogPublishingService
     public function getPublishingChannels(Website $website): array
     {
         $integrations = WebsiteIntegration::where('website_id', $website->id)
-            ->where('status', WebsiteIntegration::STATUS_CONNECTED)
+            ->whereIn('status', [WebsiteIntegration::STATUS_CONNECTED, WebsiteIntegration::STATUS_PENDING])
             ->get()
             ->keyBy('provider');
 
@@ -99,6 +100,23 @@ class BlogPublishingService
         $wpCreds = $wp ? ($wp->getDecryptedCredentials() ?? []) : [];
         $shopifyCreds = $shopify ? ($shopify->getDecryptedCredentials() ?? []) : [];
         $webhookCreds = $webhook ? ($webhook->getDecryptedCredentials() ?? []) : [];
+
+        $isAdminLogin = $webhook && (
+            ($webhookCreds['auth_type'] ?? '') === 'admin_login'
+            || (!empty($webhookCreds['username']) && !empty($webhookCreds['password']))
+        );
+
+        $customTarget = null;
+        if ($webhook) {
+            if ($isAdminLogin) {
+                $blogEp = trim((string) ($webhookCreds['blog_post_url'] ?? ''));
+                $loginEp = trim((string) ($webhookCreds['login_url'] ?? "https://{$website->domain}/admin"));
+                $userLabel = (string) ($webhookCreds['username'] ?? 'admin');
+                $customTarget = "Admin Login ({$userLabel}) → " . ($blogEp !== '' ? $blogEp : $loginEp);
+            } else {
+                $customTarget = (string) ($webhookCreds['webhook_url'] ?? $webhookCreds['endpoint_url'] ?? 'Configured Webhook');
+            }
+        }
 
         return [
             'brand_kit' => self::resolveBrandKit($website),
@@ -123,9 +141,10 @@ class BlogPublishingService
                 ],
                 [
                     'id' => 'custom_webhook',
-                    'name' => 'Custom Website / Headless Blog Webhook',
+                    'name' => $isAdminLogin ? 'Website Admin Panel (Auto-Login Blog Publish)' : 'Custom Website Admin Login / Blog Webhook',
                     'connected' => (bool) $webhook,
-                    'target' => $webhook ? ($webhookCreds['webhook_url'] ?? $webhookCreds['endpoint_url'] ?? 'Configured Webhook') : null,
+                    'auth_type' => $isAdminLogin ? 'admin_login' : ($webhook ? 'api_key' : null),
+                    'target' => $customTarget,
                     'supports_banner_upload' => true,
                     'supports_seo_meta' => true,
                     'supports_draft_and_live' => true,
@@ -430,16 +449,25 @@ class BlogPublishingService
     ): array {
         $integration = WebsiteIntegration::where('website_id', $website->id)
             ->where('provider', WebsiteIntegration::PROVIDER_CUSTOM_WEBHOOK)
-            ->where('status', WebsiteIntegration::STATUS_CONNECTED)
+            ->whereIn('status', [WebsiteIntegration::STATUS_CONNECTED, WebsiteIntegration::STATUS_PENDING])
             ->first();
 
         if (!$integration) {
-            return ['success' => false, 'error' => 'Custom Blog Webhook is not connected yet. Connect Custom Webhook in My Websites → Integrations.'];
+            return ['success' => false, 'error' => 'Custom Website Admin Login / Blog Webhook is not connected yet. Connect it in My Websites → Integrations first.'];
         }
 
         $creds = $integration->getDecryptedCredentials() ?? [];
+
+        // Route 1: Automated Website Admin Panel Login (Username/Email + Password + Session/CSRF or Bearer Token!)
+        if (($creds['auth_type'] ?? '') === 'admin_login' || (!empty($creds['username']) && !empty($creds['password']))) {
+            return $this->publishViaAdminPanelLogin($website, $integration, $creds, $article, $htmlBody, $publishStatus, $uploadBanner);
+        }
+
+        // Route 2: Direct API Key / Signed Webhook Endpoint
         $webhookUrl = trim((string) ($creds['webhook_url'] ?? $creds['endpoint_url'] ?? ''));
-        $secret = trim((string) ($creds['secret'] ?? $creds['signing_secret'] ?? ''));
+        $apiKey = trim((string) ($creds['api_key'] ?? ''));
+        $authHeader = trim((string) ($creds['auth_header'] ?? 'Authorization')) ?: 'Authorization';
+        $secret = trim((string) ($creds['secret'] ?? $creds['webhook_secret'] ?? $creds['signing_secret'] ?? ''));
 
         if ($webhookUrl === '') {
             return ['success' => false, 'error' => 'Webhook endpoint URL is missing in integration credentials.'];
@@ -469,13 +497,18 @@ class BlogPublishingService
             ],
         ];
 
-        $headers = ['X-WebSeoAi-Event' => 'content_studio.blog_publish'];
+        $headers = ['X-WebSeoAi-Event' => 'content_studio.blog_publish', 'Accept' => 'application/json'];
+        if ($apiKey !== '') {
+            $headers[$authHeader] = strcasecmp($authHeader, 'Authorization') === 0
+                ? (str_starts_with($apiKey, 'Bearer ') ? $apiKey : "Bearer {$apiKey}")
+                : $apiKey;
+        }
         if ($secret !== '') {
             $headers['X-WebSeoAi-Signature'] = hash_hmac('sha256', json_encode($payload) ?: '', $secret);
         }
 
         try {
-            $res = Http::withHeaders($headers)->timeout(20)->post($webhookUrl, $payload);
+            $res = Http::withHeaders($headers)->timeout(25)->post($webhookUrl, $payload);
             if (!$res->successful()) {
                 return ['success' => false, 'error' => "Webhook returned HTTP {$res->status()}: " . mb_substr($res->body(), 0, 240)];
             }
@@ -484,6 +517,8 @@ class BlogPublishingService
             $siteUrl = rtrim((string) ($website->target_url ?: "https://{$website->domain}"), '/');
             $liveUrl = (string) ($json['url'] ?? $json['published_url'] ?? ($siteUrl . $brandKit['blog_base_path'] . '/' . $slug));
             $remoteId = (string) ($json['id'] ?? $json['post_id'] ?? "wh_{$article->id}");
+
+            $integration->update(['status' => WebsiteIntegration::STATUS_CONNECTED, 'last_error' => null, 'last_synced_at' => now()]);
 
             return [
                 'success' => true,
@@ -497,6 +532,319 @@ class BlogPublishingService
         } catch (Throwable $e) {
             return ['success' => false, 'error' => 'Webhook publish failed: ' . $e->getMessage()];
         }
+    }
+
+    /**
+     * Universal Website Admin Panel Auto-Login & Blog Publisher:
+     * Authenticates with the website's Admin Panel (both Session/CSRF Blade panels like Laravel
+     * and JSON Bearer Token Admin APIs) using saved encrypted Admin Username/Email & Password,
+     * then submits the complete SEO blog post + 1200x630 Branded Banner PNG file upload!
+     */
+    private function publishViaAdminPanelLogin(
+        Website $website,
+        WebsiteIntegration $integration,
+        array $creds,
+        ContentArticle $article,
+        string $htmlBody,
+        string $publishStatus,
+        bool $uploadBanner
+    ): array {
+        $siteUrl = rtrim((string) ($website->target_url ?: "https://{$website->domain}"), '/');
+        $loginUrl = trim((string) ($creds['login_url'] ?? "{$siteUrl}/admin/login"));
+        $blogPostUrl = trim((string) ($creds['blog_post_url'] ?? ''));
+        $username = trim((string) ($creds['username'] ?? ''));
+        $password = (string) ($creds['password'] ?? '');
+
+        if ($username === '' || $password === '') {
+            return ['success' => false, 'error' => 'Website Admin Username/Email or Password is missing. Update it in My Websites → Integrations.'];
+        }
+
+        $brandKit = self::resolveBrandKit($website);
+        $slug = $article->slug ?: Str::slug($article->title);
+        $tagsCsv = implode(', ', is_array($article->tags) ? $article->tags : array_filter([(string) $article->target_keyword]));
+        $decodedBanner = ($uploadBanner && !empty($article->banner_image_data))
+            ? $this->decodeImageDataUri((string) $article->banner_image_data)
+            : null;
+
+        try {
+            $cookieJar = new CookieJar();
+            $ua = 'Mozilla/5.0 (compatible; WebSeoAiAdminPublisher/2.0)';
+
+            // CASE A: JSON API Login Endpoint (e.g. /api/admin/login or /api/login)
+            if (str_contains(strtolower($loginUrl), '/api/')) {
+                $loginRes = Http::withHeaders(['Accept' => 'application/json', 'User-Agent' => $ua])
+                    ->timeout(20)
+                    ->post($loginUrl, [
+                        'email' => $username,
+                        'username' => $username,
+                        'password' => $password,
+                    ]);
+
+                if (!$loginRes->successful()) {
+                    return ['success' => false, 'error' => "Website Admin API login failed (HTTP {$loginRes->status()}): " . mb_substr((string) ($loginRes->json('message') ?? $loginRes->body()), 0, 200)];
+                }
+
+                $token = (string) ($loginRes->json('token') ?? $loginRes->json('access_token') ?? $loginRes->json('data.token') ?? $loginRes->json('data.access_token') ?? '');
+                if ($token === '') {
+                    return ['success' => false, 'error' => 'Admin API login succeeded but returned no Bearer token (`token` or `access_token`).'];
+                }
+
+                $targetEndpoint = $blogPostUrl !== '' ? $blogPostUrl : "{$siteUrl}/api/admin/blogs";
+                $apiReq = Http::withToken($token)
+                    ->withHeaders(['Accept' => 'application/json', 'User-Agent' => $ua])
+                    ->timeout(25);
+
+                $fields = $this->buildAdminBlogFields($article, $slug, $htmlBody, $publishStatus, $tagsCsv, $brandKit, $uploadBanner);
+                if ($decodedBanner !== null) {
+                    $fileName = "{$slug}-banner.{$decodedBanner['ext']}";
+                    $apiReq = $apiReq
+                        ->attach('image', $decodedBanner['binary'], $fileName)
+                        ->attach('featured_image', $decodedBanner['binary'], $fileName)
+                        ->attach('banner', $decodedBanner['binary'], $fileName);
+                }
+
+                $pubRes = $apiReq->post($targetEndpoint, $fields);
+                if (!$pubRes->successful()) {
+                    return ['success' => false, 'error' => "Admin Blog API rejected post (HTTP {$pubRes->status()}): " . mb_substr((string) ($pubRes->json('message') ?? $pubRes->body()), 0, 240)];
+                }
+
+                $json = $pubRes->json() ?? [];
+                $liveUrl = (string) ($json['url'] ?? $json['published_url'] ?? $json['data']['url'] ?? ($siteUrl . $brandKit['blog_base_path'] . '/' . $slug));
+                $remoteId = (string) ($json['id'] ?? $json['post_id'] ?? $json['data']['id'] ?? "admin_{$article->id}");
+
+                $integration->update(['status' => WebsiteIntegration::STATUS_CONNECTED, 'last_error' => null, 'last_synced_at' => now()]);
+
+                return [
+                    'success' => true,
+                    'channel' => 'custom_webhook',
+                    'publish_status' => $publishStatus,
+                    'remote_post_id' => $remoteId,
+                    'published_url' => $liveUrl,
+                    'banner_uploaded' => $decodedBanner !== null,
+                    'message' => "Logged into Admin API & published blog post at {$liveUrl}",
+                ];
+            }
+
+            // CASE B: Standard Web Admin Panel Login (Laravel Blade / PHP Session + CSRF CookieJar)
+            $sessionClient = fn () => Http::withOptions(['cookies' => $cookieJar, 'allow_redirects' => ['max' => 5, 'track_redirects' => true]])
+                ->withHeaders(['User-Agent' => $ua])
+                ->timeout(20);
+
+            // Step 1: Load login page & extract CSRF token + form action URL
+            $getLogin = $sessionClient()->get($loginUrl);
+            if (!$getLogin->successful()) {
+                return ['success' => false, 'error' => "Could not open Admin Login page ({$loginUrl}) — HTTP {$getLogin->status()}."];
+            }
+            $loginHtml = $getLogin->body();
+            $csrfToken = $this->extractCsrfToken($loginHtml, $cookieJar);
+            $loginAction = $this->extractFormAction($loginHtml, $loginUrl, 'login') ?: $loginUrl;
+
+            $loginPayload = [
+                'email' => $username,
+                'username' => $username,
+                'password' => $password,
+            ];
+            if ($csrfToken !== '') {
+                $loginPayload['_token'] = $csrfToken;
+            }
+
+            $postLogin = $sessionClient()
+                ->asForm()
+                ->withHeaders(array_filter([
+                    'Referer' => $loginUrl,
+                    'X-CSRF-TOKEN' => $csrfToken ?: null,
+                ]))
+                ->post($loginAction, $loginPayload);
+
+            $postLoginBody = strtolower($postLogin->body());
+            if (
+                in_array($postLogin->status(), [401, 403, 419, 422], true)
+                || str_contains($postLoginBody, 'these credentials do not match')
+                || str_contains($postLoginBody, 'invalid email or password')
+                || str_contains($postLoginBody, 'invalid credentials')
+            ) {
+                return ['success' => false, 'error' => 'Website Admin Panel rejected the username/email or password. Check credentials in My Websites → Integrations.'];
+            }
+
+            // Step 2: Resolve Admin Blog Create / Store Endpoint & fetch fresh CSRF token
+            $candidateStoreUrl = $blogPostUrl;
+            $freshCsrf = $this->extractCsrfToken($postLogin->body(), $cookieJar) ?: $csrfToken;
+
+            if ($candidateStoreUrl === '') {
+                // Auto-discover common Laravel/Admin blog routes
+                foreach (["{$siteUrl}/admin/blogs/create", "{$siteUrl}/admin/blog/create", "{$siteUrl}/admin/posts/create", "{$siteUrl}/admin/blogs"] as $probe) {
+                    $pRes = $sessionClient()->get($probe);
+                    if ($pRes->successful() && !str_contains(strtolower($pRes->body()), 'name="password"')) {
+                        $discoveredAction = $this->extractFormAction($pRes->body(), $probe, 'blog');
+                        $candidateStoreUrl = $discoveredAction ?: preg_replace('#/create/?$#i', '', $probe);
+                        $freshCsrf = $this->extractCsrfToken($pRes->body(), $cookieJar) ?: $freshCsrf;
+                        break;
+                    }
+                }
+            } else {
+                // Fetch create/list page to harvest exact CSRF token (and form action if user gave /create URL)
+                $csrfFetchUrl = str_ends_with(rtrim($candidateStoreUrl, '/'), '/create')
+                    ? $candidateStoreUrl
+                    : rtrim($candidateStoreUrl, '/') . '/create';
+                $formPage = $sessionClient()->get($csrfFetchUrl);
+                if (!$formPage->successful()) {
+                    $formPage = $sessionClient()->get($candidateStoreUrl);
+                }
+                if ($formPage->successful()) {
+                    $freshCsrf = $this->extractCsrfToken($formPage->body(), $cookieJar) ?: $freshCsrf;
+                    if (str_ends_with(rtrim($candidateStoreUrl, '/'), '/create')) {
+                        $formAction = $this->extractFormAction($formPage->body(), $candidateStoreUrl, 'blog');
+                        $candidateStoreUrl = $formAction ?: preg_replace('#/create/?$#i', '', $candidateStoreUrl);
+                    }
+                }
+            }
+
+            if ($candidateStoreUrl === '') {
+                return [
+                    'success' => false,
+                    'error' => 'Logged into your Admin Panel, but could not auto-detect the Admin Blog Post URL. Set "Admin Blog Post URL" (e.g. https://' . $website->domain . '/admin/blogs) in My Websites → Integrations.',
+                ];
+            }
+
+            // Step 3: Submit Multipart Blog Post (HTML + SEO Meta + Schema + Branded 1200x630 Banner PNG!)
+            $fields = $this->buildAdminBlogFields($article, $slug, $htmlBody, $publishStatus, $tagsCsv, $brandKit, $uploadBanner);
+            if ($freshCsrf !== '') {
+                $fields['_token'] = $freshCsrf;
+            }
+
+            $pubReq = $sessionClient()->withHeaders(array_filter([
+                'Referer' => $candidateStoreUrl,
+                'X-CSRF-TOKEN' => $freshCsrf ?: null,
+                'Accept' => 'application/json, text/html, */*',
+            ]));
+
+            if ($decodedBanner !== null) {
+                $fileName = "{$slug}-banner.{$decodedBanner['ext']}";
+                $pubReq = $pubReq
+                    ->attach('image', $decodedBanner['binary'], $fileName)
+                    ->attach('featured_image', $decodedBanner['binary'], $fileName)
+                    ->attach('banner', $decodedBanner['binary'], $fileName);
+            } else {
+                $pubReq = $pubReq->asForm();
+            }
+
+            $pubRes = $pubReq->post($candidateStoreUrl, $fields);
+
+            if ($pubRes->status() >= 400) {
+                return [
+                    'success' => false,
+                    'error' => "Admin Panel Blog Post endpoint ({$candidateStoreUrl}) returned HTTP {$pubRes->status()}: " . mb_substr(strip_tags((string) ($pubRes->json('message') ?? $pubRes->body())), 0, 240),
+                ];
+            }
+
+            $json = $pubRes->json();
+            $liveUrl = is_array($json)
+                ? (string) ($json['url'] ?? $json['published_url'] ?? $json['data']['url'] ?? ($siteUrl . $brandKit['blog_base_path'] . '/' . $slug))
+                : ($siteUrl . $brandKit['blog_base_path'] . '/' . $slug);
+            $remoteId = is_array($json)
+                ? (string) ($json['id'] ?? $json['post_id'] ?? $json['data']['id'] ?? "admin_{$article->id}")
+                : "admin_{$article->id}";
+
+            $integration->update(['status' => WebsiteIntegration::STATUS_CONNECTED, 'last_error' => null, 'last_synced_at' => now()]);
+
+            return [
+                'success' => true,
+                'channel' => 'custom_webhook',
+                'publish_status' => $publishStatus,
+                'remote_post_id' => $remoteId,
+                'published_url' => $liveUrl,
+                'banner_uploaded' => $decodedBanner !== null,
+                'message' => $publishStatus === 'publish'
+                    ? "Logged into Admin Panel & published live blog post at {$liveUrl}"
+                    : "Logged into Admin Panel & saved blog draft via {$candidateStoreUrl}",
+            ];
+        } catch (Throwable $e) {
+            return ['success' => false, 'error' => 'Admin Panel auto-publish failed: ' . $e->getMessage()];
+        }
+    }
+
+    private function buildAdminBlogFields(
+        ContentArticle $article,
+        string $slug,
+        string $htmlBody,
+        string $publishStatus,
+        string $tagsCsv,
+        array $brandKit,
+        bool $uploadBanner
+    ): array {
+        $isLive = $publishStatus === 'publish';
+        return [
+            'title' => (string) $article->title,
+            'slug' => $slug,
+            'meta_title' => (string) $article->title,
+            'meta_description' => (string) ($article->meta_description ?? ''),
+            'excerpt' => (string) ($article->meta_description ?? ''),
+            'short_description' => (string) ($article->meta_description ?? ''),
+            'target_keyword' => (string) ($article->target_keyword ?? ''),
+            'focus_keyword' => (string) ($article->target_keyword ?? ''),
+            'category' => (string) ($article->category ?? 'Guides & Insights'),
+            'tags' => $tagsCsv,
+            'author' => (string) ($brandKit['author_name'] ?? ''),
+            'content' => $htmlBody,
+            'body' => $htmlBody,
+            'description' => $htmlBody,
+            'content_markdown' => (string) $article->content_body,
+            'json_ld_schema' => (string) ($article->json_ld_schema ?? ''),
+            'status' => $isLive ? 'published' : 'draft',
+            'is_published' => $isLive ? '1' : '0',
+            'published' => $isLive ? '1' : '0',
+            'banner_image_data' => $uploadBanner ? (string) ($article->banner_image_data ?? '') : '',
+        ];
+    }
+
+    private function extractCsrfToken(string $html, CookieJar $cookieJar): string
+    {
+        if (preg_match('/<input[^>]+name=["\']_token["\'][^>]+value=["\']([^"\']+)["\']/i', $html, $m)
+            || preg_match('/<input[^>]+value=["\']([^"\']+)["\'][^>]+name=["\']_token["\']/i', $html, $m)) {
+            return trim($m[1]);
+        }
+        if (preg_match('/<meta[^>]+name=["\']csrf-token["\'][^>]+content=["\']([^"\']+)["\']/i', $html, $m)
+            || preg_match('/<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']csrf-token["\']/i', $html, $m)) {
+            return trim($m[1]);
+        }
+        if (preg_match('/<input[^>]+name=["\']csrfmiddlewaretoken["\'][^>]+value=["\']([^"\']+)["\']/i', $html, $m)) {
+            return trim($m[1]);
+        }
+        foreach ($cookieJar->toArray() as $c) {
+            if (strtoupper((string) ($c['Name'] ?? '')) === 'XSRF-TOKEN' && !empty($c['Value'])) {
+                return urldecode((string) $c['Value']);
+            }
+        }
+        return '';
+    }
+
+    private function extractFormAction(string $html, string $currentUrl, string $hint): ?string
+    {
+        if (!preg_match_all('/<form[^>]+action=["\']([^"\']+)["\'][^>]*>/i', $html, $matches)) {
+            return null;
+        }
+        $parsedBase = parse_url($currentUrl);
+        $origin = ($parsedBase['scheme'] ?? 'https') . '://' . ($parsedBase['host'] ?? '') . (isset($parsedBase['port']) ? ':' . $parsedBase['port'] : '');
+
+        $best = null;
+        foreach ($matches[1] as $raw) {
+            $action = html_entity_decode(trim($raw), ENT_QUOTES);
+            if ($action === '' || $action === '#') {
+                continue;
+            }
+            if (str_starts_with($action, '/')) {
+                $action = $origin . $action;
+            } elseif (!preg_match('#^https?://#i', $action)) {
+                $action = rtrim($currentUrl, '/') . '/' . ltrim($action, '/');
+            }
+            if ($best === null) {
+                $best = $action;
+            }
+            if (str_contains(strtolower($action), $hint)) {
+                return $action;
+            }
+        }
+        return $best;
     }
 
     /**

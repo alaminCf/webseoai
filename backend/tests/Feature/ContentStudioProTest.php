@@ -320,4 +320,82 @@ class ContentStudioProTest extends TestCase
         $calRes->assertStatus(200)
             ->assertJsonPath('data.counts.published', 1);
     }
+
+    public function test_custom_website_admin_panel_auto_login_csrf_and_multipart_blog_publish(): void
+    {
+        $fakePngDataUri = 'data:image/png;base64,' . base64_encode(str_repeat('CAREBANNERPNG1234', 12));
+
+        $article = ContentArticle::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'created_by' => $this->owner->id,
+            'title' => 'Best Caregiver Service in Dhaka: Trusted Guide',
+            'slug' => 'best-caregiver-service-in-dhaka',
+            'target_keyword' => 'best caregiver service in dhaka',
+            'meta_description' => 'Find the best caregiver service in Dhaka with verified staff.',
+            'content_body' => "## Why Families Trust Home Care\n\nPractical caregiver guide.",
+            'word_count' => 10,
+            'search_intent' => 'commercial',
+            'category' => 'Care & Wellness',
+            'tags' => ['caregiver', 'dhaka'],
+            'banner_image_data' => $fakePngDataUri,
+            'json_ld_schema' => '{"@context":"https://schema.org","@type":"BlogPosting"}',
+            'status' => ContentArticle::STATUS_APPROVED,
+            'version' => 1,
+        ]);
+
+        // Save encrypted Custom Website Admin Login credentials (with login_url + blog_post_url)
+        WebsiteIntegration::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'provider' => WebsiteIntegration::PROVIDER_CUSTOM_WEBHOOK,
+            'status' => WebsiteIntegration::STATUS_PENDING,
+            'encrypted_credentials' => [
+                'auth_type' => 'admin_login',
+                'username' => 'admin@carematebd.com',
+                'password' => 'SecretAdminPass!',
+                'login_url' => 'https://carematebd.com/admin/login',
+                'blog_post_url' => 'https://carematebd.com/admin/blogs',
+            ],
+        ]);
+
+        // Verify publishing channels list surfaces Admin Login channel as ready/connected
+        $chRes = $this->actingAs($this->owner)
+            ->withHeaders($this->headers())
+            ->getJson("/api/v1/websites/{$this->website->id}/content/publishing-channels");
+
+        $chRes->assertStatus(200)
+            ->assertJsonPath('data.any_connected', true)
+            ->assertJsonPath('data.channels.2.connected', true)
+            ->assertJsonPath('data.channels.2.auth_type', 'admin_login');
+
+        // Fake Laravel Admin Login (GET login form -> POST login -> GET create form -> POST multipart blog)
+        Http::fake([
+            'https://carematebd.com/admin/login' => Http::sequence()
+                ->push('<form method="POST" action="/admin/login"><input type="hidden" name="_token" value="csrf_login_123"><input name="email"><input name="password"></form>', 200)
+                ->push('<html><body>Admin Dashboard</body></html>', 200),
+            'https://carematebd.com/admin/blogs/create' => Http::response('<form method="POST" action="/admin/blogs"><input type="hidden" name="_token" value="csrf_blog_456"></form>', 200),
+            'https://carematebd.com/admin/blogs' => Http::response([
+                'id' => 77,
+                'url' => 'https://carematebd.com/blog/best-caregiver-service-in-dhaka',
+            ], 201),
+        ]);
+
+        $pubRes = $this->actingAs($this->owner)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/content/articles/{$article->id}/publish", [
+                'permission_granted' => true,
+                'channel' => 'custom_webhook',
+                'publish_status' => 'publish',
+                'include_schema' => true,
+                'upload_banner' => true,
+            ]);
+
+        $pubRes->assertStatus(201)
+            ->assertJsonPath('data.success', true)
+            ->assertJsonPath('data.banner_uploaded', true)
+            ->assertJsonPath('data.remote_post_id', '77')
+            ->assertJsonPath('data.published_url', 'https://carematebd.com/blog/best-caregiver-service-in-dhaka')
+            ->assertJsonPath('data.article.status', ContentArticle::STATUS_PUBLISHED);
+    }
 }

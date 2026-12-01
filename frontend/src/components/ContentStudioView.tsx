@@ -2056,6 +2056,7 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
           article={activeArticle}
           channels={channels}
           onClose={() => setShowPublishModal(false)}
+          onChannelsUpdated={loadData}
           onPublish={handlePublishLive}
         />
       )}

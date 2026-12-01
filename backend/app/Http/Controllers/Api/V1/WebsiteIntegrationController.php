@@ -107,9 +107,17 @@ class WebsiteIntegrationController extends Controller
                 if (!filter_var($endpointUrl, FILTER_VALIDATE_URL)) {
                     return $this->error('Please enter a valid Admin Login / Site URL.', 'INVALID_CREDENTIALS', null, 422);
                 }
+                $blogPostUrl = trim((string) ($rawCredentials['blog_post_url'] ?? ''));
+                if ($blogPostUrl !== '' && !preg_match('#^https?://#i', $blogPostUrl)) {
+                    $blogPostUrl = 'https://' . ltrim($blogPostUrl, '/');
+                }
+                if ($blogPostUrl !== '' && !filter_var($blogPostUrl, FILTER_VALIDATE_URL)) {
+                    return $this->error('Please enter a valid Admin Blog Post URL.', 'INVALID_CREDENTIALS', null, 422);
+                }
                 $rawCredentials = [
                     'auth_type' => 'admin_login',
                     'login_url' => $endpointUrl,
+                    'blog_post_url' => $blogPostUrl,
                     'username' => $username,
                     'password' => $password,
                 ];
@@ -150,6 +158,7 @@ class WebsiteIntegrationController extends Controller
             if (($rawCredentials['auth_type'] ?? '') === 'admin_login') {
                 $extraMeta['auth_type'] = 'admin_login';
                 $extraMeta['login_url'] = $rawCredentials['login_url'];
+                $extraMeta['blog_post_url'] = $rawCredentials['blog_post_url'] ?? '';
                 $extraMeta['username'] = $rawCredentials['username'];
             } else {
                 $extraMeta['auth_type'] = 'api_key';
