@@ -97,34 +97,31 @@ export function BlogBannerDesigner({
   const [logoStatus, setLogoStatus] = useState<'none' | 'loaded' | 'cors_fallback'>('none');
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(savedImageData ? 'Saved' : null);
 
-  // Sync if article changes
-  useEffect(() => {
-    setConfig((prev) => ({
-      ...prev,
-      ...initialConfig,
-      logo_url: initialConfig.logo_url ?? brandKit?.logo_url ?? prev.logo_url ?? null,
-    }));
-  }, [initialConfig.headline, initialConfig.domain]);
-
   // Load company logo image safely for Canvas compositing
   useEffect(() => {
     if (!config.logo_url) {
-      setLoadedLogo(null);
-      setLogoStatus('none');
       return;
     }
 
+    let cancelled = false;
     const img = new window.Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      setLoadedLogo(img);
-      setLogoStatus('loaded');
+      if (!cancelled) {
+        setLoadedLogo(img);
+        setLogoStatus('loaded');
+      }
     };
     img.onerror = () => {
-      setLoadedLogo(null);
-      setLogoStatus('cors_fallback');
+      if (!cancelled) {
+        setLoadedLogo(null);
+        setLogoStatus('cors_fallback');
+      }
     };
     img.src = config.logo_url;
+    return () => {
+      cancelled = true;
+    };
   }, [config.logo_url]);
 
   // Render 1200x630 Branded Blog Banner on Canvas whenever config or logo changes
@@ -263,7 +260,7 @@ export function BlogBannerDesigner({
     const topY = config.template === 'bold_magazine' ? 92 : 72;
     let brandX = padX;
 
-    if (loadedLogo) {
+    if (config.logo_url && loadedLogo) {
       const boxH = 54;
       const ratio = loadedLogo.width / Math.max(1, loadedLogo.height);
       const drawW = Math.min(180, Math.max(44, boxH * ratio));

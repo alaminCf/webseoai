@@ -8,7 +8,6 @@ import {
   Layers,
   CheckCircle2,
   AlertCircle,
-  Clock,
   ExternalLink,
   BookOpen,
   Edit3,
@@ -97,7 +96,6 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
   const [customKeyword, setCustomKeyword] = useState('');
   const [customIntent, setCustomIntent] = useState<'informational' | 'commercial' | 'transactional' | 'navigational'>('informational');
   const [customWordCount, setCustomWordCount] = useState(1500);
-  const [customTone, setCustomTone] = useState('');
   const [generatingKeywordId, setGeneratingKeywordId] = useState<string | null>(null);
 
   // Brand Kit Modal
@@ -757,7 +755,6 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
                       search_intent: customIntent,
                       target_word_count: customWordCount,
                       source_type: 'manual',
-                      tone: customTone,
                     })
                   }
                   className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-gradient-to-r from-emerald-500 to-teal-400 text-zinc-950 hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-1.5"
@@ -1347,6 +1344,7 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
                 {workbenchView === 'banner' && (
                   <div className="bg-zinc-950 border border-zinc-800/90 rounded-2xl p-5">
                     <BlogBannerDesigner
+                      key={activeArticle.id}
                       initialConfig={
                         activeArticle.banner_config || {
                           template: brandKit?.default_banner_template || 'editorial_dark',
