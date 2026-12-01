@@ -200,7 +200,7 @@ Route::prefix('v1')->group(function () {
             Route::patch('/recommendations/{id}/status', [AiRecommendationController::class, 'updateStatus']);
             Route::post('/recommendations/{id}/verify', [AiRecommendationController::class, 'verifyLive']);
 
-            // Phase 3: Content Studio
+            // Phase 3: Content Studio & Pro Autonomous Blog Publishing Engine
             Route::get('/websites/{id}/content/briefs', [ContentStudioController::class, 'listBriefs']);
             Route::post('/websites/{id}/content/briefs', [ContentStudioController::class, 'createBrief']);
             Route::get('/content/briefs/{id}', [ContentStudioController::class, 'getBrief']);
@@ -209,6 +209,16 @@ Route::prefix('v1')->group(function () {
             Route::get('/content/articles/{id}', [ContentStudioController::class, 'getArticle']);
             Route::put('/content/articles/{id}', [ContentStudioController::class, 'updateArticle']);
             Route::post('/content/articles/{id}/status', [ContentStudioController::class, 'updateArticleStatus']);
+            Route::post('/content/articles/{id}/banner', [ContentStudioController::class, 'saveArticleBanner']);
+            Route::post('/content/articles/{id}/evaluate-seo', [ContentStudioController::class, 'evaluateArticleSeo']);
+            Route::post('/content/articles/{id}/assist', [ContentStudioController::class, 'assistArticle']);
+            Route::post('/content/articles/{id}/publish', [ContentStudioController::class, 'publishArticle']);
+            Route::get('/websites/{id}/content/keyword-opportunities', [ContentStudioController::class, 'getKeywordOpportunities']);
+            Route::post('/websites/{id}/content/generate-blog', [ContentStudioController::class, 'generateBlogFromKeyword']);
+            Route::get('/websites/{id}/content/brand-kit', [ContentStudioController::class, 'getBrandKit']);
+            Route::put('/websites/{id}/content/brand-kit', [ContentStudioController::class, 'updateBrandKit']);
+            Route::get('/websites/{id}/content/publishing-channels', [ContentStudioController::class, 'getPublishingChannels']);
+            Route::get('/websites/{id}/content/calendar', [ContentStudioController::class, 'getContentCalendar']);
             Route::post('/websites/{id}/content/generate-titles-meta', [ContentStudioController::class, 'generateTitlesAndMeta']);
             Route::post('/websites/{id}/content/generate-faq', [ContentStudioController::class, 'generateFaq']);
             Route::post('/websites/{id}/content/gaps', [ContentStudioController::class, 'getGapAnalysis']);

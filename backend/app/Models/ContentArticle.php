@@ -15,6 +15,8 @@ class ContentArticle extends Model
     public const STATUS_IN_REVIEW = 'in_review';
     public const STATUS_APPROVED = 'approved';
     public const STATUS_READY_FOR_PUBLISH = 'ready_for_publish';
+    public const STATUS_SCHEDULED = 'scheduled';
+    public const STATUS_PUBLISHED = 'published';
     public const STATUS_REJECTED = 'rejected';
 
     protected $fillable = [
@@ -24,25 +26,48 @@ class ContentArticle extends Model
         'created_by',
         'title',
         'slug',
+        'target_keyword',
         'meta_description',
         'canonical_url',
         'content_body',
         'word_count',
         'search_intent',
+        'category',
+        'tags',
+        'banner_config',
+        'banner_image_data',
         'quality_score',
+        'seo_score',
+        'naturalness_score',
         'quality_notes',
+        'seo_audit_breakdown',
+        'json_ld_schema',
         'status',
         'version',
         'reviewed_at',
         'reviewed_by',
+        'scheduled_for',
+        'published_at',
+        'published_url',
+        'published_channel',
+        'remote_post_id',
+        'publish_logs',
     ];
 
     protected $casts = [
+        'tags' => 'array',
+        'banner_config' => 'array',
         'quality_notes' => 'array',
+        'seo_audit_breakdown' => 'array',
+        'publish_logs' => 'array',
         'quality_score' => 'integer',
+        'seo_score' => 'integer',
+        'naturalness_score' => 'integer',
         'word_count' => 'integer',
         'version' => 'integer',
         'reviewed_at' => 'datetime',
+        'scheduled_for' => 'datetime',
+        'published_at' => 'datetime',
     ];
 
     public function website(): BelongsTo

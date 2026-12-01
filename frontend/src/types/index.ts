@@ -401,12 +401,22 @@ export interface ContentBrief {
   search_intent: 'informational' | 'commercial' | 'transactional' | 'navigational';
   target_audience?: string;
   content_type: string;
+  source_type?: string | null;
+  source_metadata?: Record<string, any> | null;
   suggested_title: string;
   suggested_meta_description: string;
   word_count_target: number;
   outline?: Array<{ heading: string; level: number; key_points: string[] }>;
   internal_link_suggestions?: Array<{ anchor: string; target_hint: string }>;
   faq_items?: Array<{ question: string; answer: string }>;
+  serp_benchmark?: {
+    serp_available?: boolean;
+    competitors_count?: number;
+    competitors?: Array<{ position: number; title: string; url: string; domain: string; snippet?: string }>;
+    people_also_ask?: string[];
+    related_searches?: string[];
+  } | null;
+  semantic_terms?: string[] | null;
   status: 'draft' | 'in_review' | 'approved' | 'archived';
   approved_at?: string | null;
   creator?: { id: number; name: string };
@@ -425,27 +435,115 @@ export interface ContentRevision {
   editor?: { id: number; name: string };
 }
 
+export interface ArticleBannerConfig {
+  template: 'editorial_dark' | 'modern_split' | 'bold_magazine' | 'minimal_grid';
+  headline: string;
+  subtitle?: string;
+  badge_text?: string;
+  reading_time?: string;
+  brand_name?: string;
+  domain?: string;
+  logo_url?: string | null;
+  primary_color?: string;
+  accent_color?: string;
+  background_color?: string;
+  author_name?: string;
+}
+
+export interface ArticleSeoAudit {
+  seo_score: number;
+  naturalness_score: number;
+  word_count: number;
+  word_target: number;
+  reading_time_minutes: number;
+  keyword_occurrences: number;
+  keyword_density_pct: number;
+  h2_count: number;
+  h3_count: number;
+  internal_links_count: number;
+  external_links_count: number;
+  avg_sentence_length: number;
+  semantic_coverage_pct: number;
+  semantic_terms: Array<{ term: string; count: number; covered: boolean }>;
+  ai_cliches_detected: string[];
+  checklist: Array<{ id: string; label: string; passed: boolean; weight: number; detail: string }>;
+}
+
 export interface ContentArticle {
   id: number;
   website_id: number;
   content_brief_id?: number | null;
   title: string;
   slug?: string;
+  target_keyword?: string | null;
   meta_description?: string;
   canonical_url?: string;
   content_body: string;
   word_count: number;
   search_intent: string;
+  category?: string | null;
+  tags?: string[] | null;
+  banner_config?: ArticleBannerConfig | null;
+  banner_image_data?: string | null;
   quality_score: number;
+  seo_score?: number | null;
+  naturalness_score?: number | null;
   quality_notes?: Array<{ type: string; severity: string; message: string }>;
-  status: 'draft' | 'in_review' | 'approved' | 'ready_for_publish' | 'rejected';
+  seo_audit_breakdown?: ArticleSeoAudit | null;
+  json_ld_schema?: string | null;
+  status: 'draft' | 'in_review' | 'approved' | 'ready_for_publish' | 'scheduled' | 'published' | 'rejected';
   version: number;
   reviewed_at?: string | null;
+  scheduled_for?: string | null;
+  published_at?: string | null;
+  published_url?: string | null;
+  published_channel?: string | null;
+  remote_post_id?: string | null;
+  publish_logs?: Array<Record<string, any>> | null;
+  brief?: ContentBrief | null;
   author?: { id: number; name: string };
   reviewer?: { id: number; name: string };
   revisions?: ContentRevision[];
   created_at: string;
   updated_at: string;
+}
+
+export interface ContentBrandKit {
+  brand_name: string;
+  logo_url: string | null;
+  primary_color: string;
+  accent_color: string;
+  background_color: string;
+  author_name: string;
+  blog_base_path: string;
+  default_banner_template: 'editorial_dark' | 'modern_split' | 'bold_magazine' | 'minimal_grid';
+  tagline?: string;
+}
+
+export interface BlogKeywordOpportunity {
+  id: string;
+  keyword: string;
+  suggested_blog_title: string;
+  source: 'competitor_content_gap' | 'competitor_keyword' | 'keyword_intelligence' | 'gsc_refresh';
+  source_label: string;
+  search_intent: 'informational' | 'commercial' | 'transactional' | 'navigational';
+  search_volume: number | null;
+  keyword_difficulty: number | null;
+  opportunity_score: number;
+  competitor_context: string;
+  recommended_word_count: number;
+  already_in_studio: boolean;
+  metadata?: Record<string, any>;
+}
+
+export interface BlogPublishingChannel {
+  id: 'wordpress_rest' | 'shopify_blog' | 'custom_webhook';
+  name: string;
+  connected: boolean;
+  target: string | null;
+  supports_banner_upload: boolean;
+  supports_seo_meta: boolean;
+  supports_draft_and_live: boolean;
 }
 
 export interface AiUsageSummary {
