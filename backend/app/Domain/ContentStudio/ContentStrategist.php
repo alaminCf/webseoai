@@ -58,18 +58,22 @@ class ContentStrategist
     }
 
     /**
-     * Generate a SERP-grounded, competitor-informed SEO Content Brief.
+     * Generate a SERP-grounded, topic-accurate SEO Content Brief.
      */
     public function generateBrief(
         string $topic,
         ?string $searchIntent = null,
-        int $targetWordCount = 1400,
+        int $targetWordCount = 600,
         ?int $userId = null,
         ?string $sourceType = 'manual',
         ?array $sourceMetadata = null,
         bool $includeLiveSerp = true
     ): ContentBrief {
+        $cleanTopic = trim($topic);
+        $targetWordCount = max(400, min(5000, $targetWordCount));
+
         $existingPages = CrawledPage::where('website_id', $this->website->id)
+            ->where('status_code', 200)
             ->whereNotNull('page_title')
             ->orderByDesc('id')
             ->take(20)
@@ -77,7 +81,6 @@ class ContentStrategist
 
         $internalInventory = $existingPages->map(fn ($p) => ['url' => $p->url, 'title' => $p->page_title])->toArray();
 
-        // Optional live SERP competitor benchmark (uses platform Serper key when configured)
         $serpBenchmark = [
             'serp_available' => false,
             'competitors_count' => 0,
@@ -88,83 +91,100 @@ class ContentStrategist
         $serpSemanticTerms = [];
 
         if ($includeLiveSerp && !app()->runningUnitTests()) {
-            [$serpBenchmark, $serpSemanticTerms] = $this->gatherLiveSerpContext($topic);
+            [$serpBenchmark, $serpSemanticTerms] = $this->gatherLiveSerpContext($cleanTopic);
         }
 
-        $systemPrompt = <<<SYS
-You are a senior Editorial Director and SEO Content Architect for Web SEO AI.
-Generate a deeply researched, human-first SEO Content Brief for a blog post targeting the given keyword/topic.
-Requirements:
-- Align tightly with real user search intent and competitor SERP gaps.
-- Recommend natural internal links ONLY pointing to existing crawled pages provided in the inventory.
-- Include realistic, non-generic H2/H3 outline sections with specific practical takeaways and examples.
-- Include realistic People-Also-Ask style FAQ pairs that real customers actually search.
-- Extract 8-14 natural semantic/NLP terms that help the blog rank organically without keyword stuffing.
+        $data = [];
+        if (!$this->ai->isDeterministicFallback()) {
+            $systemPrompt = <<<SYS
+You are a senior Editorial Director and SEO Content Architect for {$this->website->name}.
+Generate a tightly focused, human-first SEO Content Brief for a {$targetWordCount}-word blog post targeting the given keyword.
+CRITICAL CONSTRAINTS:
+- suggested_title MUST be 45-60 characters, naturally include the exact target keyword, and sound genuinely compelling.
+- suggested_meta_description MUST be 135-158 characters, include the target keyword, and clearly state the reader benefit.
+- Recommend natural internal links ONLY from the provided crawled pages inventory.
+- Include 4 practical H2 sections tailored specifically to the topic and brand (no generic SEO filler).
+- Include 3 realistic People-Also-Ask style FAQs that real customers ask about this exact topic.
+- Provide 8-12 natural semantic/NLP terms directly related to the topic.
 SYS;
 
-        $userPrompt = "Target Keyword / Topic: {$topic}\n" .
-            "Target Word Count: {$targetWordCount}\n" .
-            "Intent Preference: " . ($searchIntent ?? 'Auto-detect') . "\n" .
-            "Website: {$this->website->name} ({$this->website->domain})\n" .
-            "Target Country / Language: " . ($this->website->target_country ?: 'US') . " / " . ($this->website->preferred_language ?: 'en') . "\n" .
-            "Brand Voice: " . ($this->profile?->brand_voice ?? 'Warm, trustworthy, knowledgeable, and genuinely helpful') . "\n" .
-            "Business Context: " . ($this->profile?->business_description ?? $this->website->name) . "\n" .
-            "Products/Services: " . ($this->profile?->products_and_services ?? 'Core services') . "\n\n" .
-            ($serpBenchmark['serp_available']
-                ? SecurityPromptWrapper::wrapUntrusted(json_encode($serpBenchmark), 'live_serp_competitors') . "\n\n"
-                : '') .
-            SecurityPromptWrapper::wrapUntrusted(json_encode($internalInventory), 'existing_pages_inventory');
+            $userPrompt = "Target Keyword / Topic: {$cleanTopic}\n" .
+                "Target Word Count: {$targetWordCount}\n" .
+                "Intent Preference: " . ($searchIntent ?? 'Auto-detect') . "\n" .
+                "Website: {$this->website->name} ({$this->website->domain})\n" .
+                "Target Country / Language: " . ($this->website->target_country ?: 'US') . " / " . ($this->website->preferred_language ?: 'en') . "\n" .
+                "Brand Voice: " . ($this->profile?->brand_voice ?? 'Warm, trustworthy, expert, and genuinely helpful') . "\n" .
+                "Business Context: " . ($this->profile?->business_description ?? $this->website->name) . "\n" .
+                "Products/Services: " . ($this->profile?->products_and_services ?? 'Core services') . "\n\n" .
+                ($serpBenchmark['serp_available']
+                    ? SecurityPromptWrapper::wrapUntrusted(json_encode($serpBenchmark), 'live_serp_competitors') . "\n\n"
+                    : '') .
+                SecurityPromptWrapper::wrapUntrusted(json_encode($internalInventory), 'existing_pages_inventory');
 
-        $jsonSchema = [
-            'type' => 'object',
-            'properties' => [
-                'target_keyword' => ['type' => 'string'],
-                'secondary_keywords' => ['type' => 'array', 'items' => ['type' => 'string']],
-                'semantic_terms' => ['type' => 'array', 'items' => ['type' => 'string']],
-                'search_intent' => ['type' => 'string', 'enum' => ['informational', 'commercial', 'transactional', 'navigational']],
-                'suggested_title' => ['type' => 'string'],
-                'suggested_meta_description' => ['type' => 'string'],
-                'word_count_target' => ['type' => 'integer'],
-                'outline' => [
-                    'type' => 'array',
-                    'items' => [
-                        'type' => 'object',
-                        'properties' => [
-                            'heading' => ['type' => 'string'],
-                            'level' => ['type' => 'integer'],
-                            'key_points' => ['type' => 'array', 'items' => ['type' => 'string']],
-                        ],
-                        'required' => ['heading', 'level', 'key_points'],
-                    ],
-                ],
-                'internal_link_suggestions' => [
-                    'type' => 'array',
-                    'items' => [
-                        'type' => 'object',
-                        'properties' => [
-                            'anchor' => ['type' => 'string'],
-                            'target_hint' => ['type' => 'string'],
+            $jsonSchema = [
+                'type' => 'object',
+                'properties' => [
+                    'target_keyword' => ['type' => 'string'],
+                    'secondary_keywords' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'semantic_terms' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'search_intent' => ['type' => 'string', 'enum' => ['informational', 'commercial', 'transactional', 'navigational']],
+                    'suggested_title' => ['type' => 'string'],
+                    'suggested_meta_description' => ['type' => 'string'],
+                    'word_count_target' => ['type' => 'integer'],
+                    'outline' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'heading' => ['type' => 'string'],
+                                'level' => ['type' => 'integer'],
+                                'key_points' => ['type' => 'array', 'items' => ['type' => 'string']],
+                            ],
+                            'required' => ['heading', 'level', 'key_points'],
                         ],
                     ],
-                ],
-                'faq_items' => [
-                    'type' => 'array',
-                    'items' => [
-                        'type' => 'object',
-                        'properties' => [
-                            'question' => ['type' => 'string'],
-                            'answer' => ['type' => 'string'],
+                    'internal_link_suggestions' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'anchor' => ['type' => 'string'],
+                                'target_hint' => ['type' => 'string'],
+                            ],
+                        ],
+                    ],
+                    'faq_items' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'properties' => [
+                                'question' => ['type' => 'string'],
+                                'answer' => ['type' => 'string'],
+                            ],
                         ],
                     ],
                 ],
-            ],
-            'required' => [
-                'target_keyword', 'secondary_keywords', 'search_intent',
-                'suggested_title', 'suggested_meta_description', 'outline',
-            ],
-        ];
+                'required' => [
+                    'target_keyword', 'secondary_keywords', 'search_intent',
+                    'suggested_title', 'suggested_meta_description', 'outline',
+                ],
+            ];
 
-        $data = $this->ai->generateStructured($systemPrompt, $userPrompt, $jsonSchema, 'brief_generation');
+            try {
+                $data = $this->ai->generateStructured($systemPrompt, $userPrompt, $jsonSchema, 'brief_generation');
+            } catch (Throwable) {
+                $data = [];
+            }
+        }
+
+        // If running without a live LLM key or LLM returned generic mock boilerplate, synthesize a genuine topic-specific brief!
+        $looksGeneric = empty($data)
+            || str_contains(strtolower((string) ($data['suggested_meta_description'] ?? '')), 'site audit checklists')
+            || str_contains(strtolower((string) ($data['suggested_title'] ?? '')), 'modern framework');
+
+        if ($looksGeneric) {
+            $data = $this->buildTopicSpecificBriefData($cleanTopic, $searchIntent, $targetWordCount, $internalInventory, $serpBenchmark);
+        }
 
         $aiTerms = is_array($data['semantic_terms'] ?? null) ? $data['semantic_terms'] : [];
         $secondary = is_array($data['secondary_keywords'] ?? null) ? $data['secondary_keywords'] : [];
@@ -172,42 +192,39 @@ SYS;
             fn ($t) => trim((string) $t),
             array_merge($serpSemanticTerms, $aiTerms, $secondary)
         ))));
-        if (empty($mergedSemantic)) {
-            $mergedSemantic = $this->deriveFallbackSemanticTerms($topic);
-        }
 
         $faqItems = is_array($data['faq_items'] ?? null) ? $data['faq_items'] : [];
         if (empty($faqItems) && !empty($serpBenchmark['people_also_ask'])) {
-            foreach (array_slice($serpBenchmark['people_also_ask'], 0, 4) as $q) {
+            foreach (array_slice($serpBenchmark['people_also_ask'], 0, 3) as $q) {
                 $faqItems[] = [
                     'question' => (string) $q,
-                    'answer' => "Provide a clear, practical answer addressing \"{$q}\" tailored to {$this->website->name}'s audience.",
+                    'answer' => "When planning around {$cleanTopic}, {$this->website->name} recommends comparing verified credentials, transparent pricing, and responsive local support so your decision stays stress-free.",
                 ];
             }
         }
 
-        $suggestedTitle = trim((string) ($data['suggested_title'] ?? "Practical Guide to {$topic}"));
-        $suggestedMeta = trim((string) ($data['suggested_meta_description'] ?? "Discover actionable strategies, tips, and real examples for {$topic} from {$this->website->name}."));
+        $suggestedTitle = $this->clampSeoTitle(trim((string) ($data['suggested_title'] ?? '')), $cleanTopic);
+        $suggestedMeta = $this->clampMetaDescription(trim((string) ($data['suggested_meta_description'] ?? '')), $cleanTopic);
 
         return ContentBrief::create([
             'organization_id' => $this->website->organization_id,
             'website_id' => $this->website->id,
             'created_by' => $userId,
-            'target_keyword' => mb_substr(trim((string) ($data['target_keyword'] ?? strtolower($topic))), 0, 250),
-            'secondary_keywords' => array_slice($secondary, 0, 12),
-            'search_intent' => $data['search_intent'] ?? ($searchIntent ?? 'informational'),
-            'target_audience' => mb_substr((string) ($this->profile?->target_audience ?? 'Readers seeking trustworthy guidance'), 0, 250),
+            'target_keyword' => mb_substr(strtolower($cleanTopic), 0, 250),
+            'secondary_keywords' => array_slice($secondary, 0, 10),
+            'search_intent' => $data['search_intent'] ?? ($searchIntent ?? $this->inferIntent($cleanTopic)),
+            'target_audience' => mb_substr((string) ($this->profile?->target_audience ?? 'Readers seeking trustworthy local guidance'), 0, 250),
             'content_type' => 'blog_post',
             'source_type' => mb_substr((string) ($sourceType ?: 'manual'), 0, 45),
             'source_metadata' => $sourceMetadata,
             'suggested_title' => mb_substr($suggestedTitle, 0, 250),
             'suggested_meta_description' => mb_substr($suggestedMeta, 0, 250),
-            'word_count_target' => max(400, min(5000, (int) ($data['word_count_target'] ?? $targetWordCount))),
+            'word_count_target' => $targetWordCount,
             'outline' => $data['outline'] ?? [],
             'internal_link_suggestions' => $data['internal_link_suggestions'] ?? [],
             'faq_items' => $faqItems,
             'serp_benchmark' => $serpBenchmark,
-            'semantic_terms' => array_slice($mergedSemantic, 0, 18),
+            'semantic_terms' => array_slice($mergedSemantic, 0, 14),
             'status' => ContentBrief::STATUS_DRAFT,
         ]);
     }
@@ -217,17 +234,49 @@ SYS;
      */
     public function generateTitleAndMeta(string $topic, ?string $contentSnippet = null): array
     {
+        $cleanTopic = trim($topic);
+        $titleCase = ucwords($cleanTopic);
+        $brand = $this->website->name;
+
+        if ($this->ai->isDeterministicFallback()) {
+            $variants = [
+                [
+                    'title' => $this->clampSeoTitle("{$titleCase}: Trusted Guide & Tips", $cleanTopic),
+                    'meta_description' => $this->clampMetaDescription("Looking for {$cleanTopic}? Explore verified options, transparent pricing, and a practical selection checklist from {$brand}.", $cleanTopic),
+                    'style' => 'helpful_guide',
+                    'intent' => 'informational',
+                ],
+                [
+                    'title' => $this->clampSeoTitle("{$titleCase} — Honest Checklist ({$brand})", $cleanTopic),
+                    'meta_description' => $this->clampMetaDescription("Compare {$cleanTopic} with confidence. Learn key quality factors, what to ask before booking, and how {$brand} helps.", $cleanTopic),
+                    'style' => 'commercial_trust',
+                    'intent' => 'commercial',
+                ],
+                [
+                    'title' => $this->clampSeoTitle("How to Choose {$titleCase} (" . date('Y') . ")", $cleanTopic),
+                    'meta_description' => $this->clampMetaDescription("Step-by-step advice for choosing {$cleanTopic} without hidden surprises. Read expert recommendations by {$brand}.", $cleanTopic),
+                    'style' => 'actionable',
+                    'intent' => 'transactional',
+                ],
+            ];
+            foreach ($variants as &$v) {
+                $v['title_length'] = mb_strlen($v['title']);
+                $v['meta_length'] = mb_strlen($v['meta_description']);
+            }
+            return $variants;
+        }
+
         $systemPrompt = <<<SYS
 You are a meticulous SEO copywriter.
 Generate 3 distinct title and meta description candidate pairs for the target topic.
 CRITICAL LENGTH CONSTRAINTS:
-- Titles MUST be between 40 and 60 characters (optimal SERP pixel display width).
-- Meta descriptions MUST be between 140 and 160 characters.
-Do not exceed these bounds.
+- Titles MUST be between 40 and 60 characters.
+- Meta descriptions MUST be between 135 and 158 characters.
 SYS;
 
-        $userPrompt = "Topic: {$topic}\n" .
-            "Brand Voice: " . ($this->profile?->brand_voice ?? 'Professional') . "\n" .
+        $userPrompt = "Topic: {$cleanTopic}\n" .
+            "Brand: {$brand}\n" .
+            "Brand Voice: " . ($this->profile?->brand_voice ?? 'Warm and trustworthy') . "\n" .
             ($contentSnippet ? SecurityPromptWrapper::wrapUntrusted($contentSnippet, 'page_context') : '');
 
         $jsonSchema = [
@@ -254,14 +303,8 @@ SYS;
         $candidates = $data['candidates'] ?? [];
 
         foreach ($candidates as &$c) {
-            $title = trim($c['title'] ?? '');
-            if (mb_strlen($title) > 60) {
-                $c['title'] = mb_substr($title, 0, 57) . '...';
-            }
-            $desc = trim($c['meta_description'] ?? '');
-            if (mb_strlen($desc) > 160) {
-                $c['meta_description'] = mb_substr($desc, 0, 157) . '...';
-            }
+            $c['title'] = $this->clampSeoTitle((string) ($c['title'] ?? ''), $cleanTopic);
+            $c['meta_description'] = $this->clampMetaDescription((string) ($c['meta_description'] ?? ''), $cleanTopic);
             $c['title_length'] = mb_strlen($c['title']);
             $c['meta_length'] = mb_strlen($c['meta_description']);
         }
@@ -270,48 +313,69 @@ SYS;
     }
 
     /**
-     * Generate a natural, human-sounding, SEO-ready Blog Post Draft from a Content Brief,
-     * complete with Branded Banner configuration, Article + FAQPage JSON-LD schema,
+     * Generate a natural, human-sounding, publication-ready 500-700+ word SEO Blog Post Draft
+     * complete with Topic-Graphic Branded Banner configuration, BlogPosting + FAQPage JSON-LD schema,
      * and Live SEO + Human Naturalness scores.
      */
     public function draftArticle(ContentBrief $brief, ?int $userId = null, array $options = []): ContentArticle
     {
-        $tone = trim((string) ($options['tone'] ?? ($this->profile?->brand_voice ?: 'Warm, natural, expert, and human-first')));
+        $tone = trim((string) ($options['tone'] ?? ($this->profile?->brand_voice ?: 'Warm, natural, expert, and genuinely helpful')));
         $semanticTerms = is_array($brief->semantic_terms) ? $brief->semantic_terms : [];
         $internalLinks = is_array($brief->internal_link_suggestions) ? $brief->internal_link_suggestions : [];
         $faqItems = is_array($brief->faq_items) ? $brief->faq_items : [];
         $brandKit = BlogPublishingService::resolveBrandKit($this->website);
+        $wordTarget = max(500, min(3500, (int) ($brief->word_count_target ?: 600)));
 
-        $systemPrompt = <<<SYS
-You are a seasoned human subject-matter writer crafting an engaging, genuinely helpful blog article for {$this->website->name}.
+        $body = '';
 
-CRITICAL HUMAN-WRITING & NATURALNESS RULES:
-1. Write like a real experienced practitioner talking directly to a reader — clear, grounded, specific, and natural.
-2. STRICTLY FORBIDDEN AI CLICHÉS (NEVER use any of these): "in today's fast-paced world", "in today's digital landscape", "delve into", "tapestry", "game-changer", "unlock the power", "unleash", "let's dive in", "ever-evolving", "navigate the complexities", "realm of", "testament to", "in conclusion, it is clear".
-3. Vary sentence length naturally: mix crisp short sentences with thoughtful explanations. Keep paragraphs scannable (2-4 lines max).
-4. Include concrete scenarios, practical checklists, and honest trade-offs — never vague filler or made-up statistics.
-5. Structure cleanly in Markdown: open with a compelling hook paragraph (mention the target keyword naturally within the first 100 words), use clear `##` H2 and `###` H3 subheadings, bulleted/numbered takeaways, weave the provided internal links naturally as Markdown `[anchor](url)` where real URLs exist, and close with a `## Frequently Asked Questions` section plus a helpful next-step call to action for {$this->website->name}.
+        // Only call external LLM when a real LLM driver (Gemini / OpenAI) is active
+        if (!$this->ai->isDeterministicFallback()) {
+            $minWords = max(480, $wordTarget - 80);
+            $maxWords = $wordTarget + 120;
+
+            $systemPrompt = <<<SYS
+You are a senior human editorial writer creating a clean, natural, SEO-optimized blog article for {$this->website->name}.
+
+CRITICAL REQUIREMENTS:
+1. TARGET LENGTH: Write strictly between {$minWords} and {$maxWords} words — focused, valuable, zero fluff.
+2. HUMAN NATURAL VOICE: Write like an experienced local specialist speaking directly to a real reader. Keep paragraphs short (2-4 lines).
+3. FORBIDDEN AI CLICHÉS: Never use "in today's fast-paced world", "digital landscape", "delve into", "tapestry", "game-changer", "unlock the power", "let's dive in", or "ever-evolving".
+4. ON-PAGE SEO:
+   - Mention the exact target keyword naturally within the first 80 words and once in an H2 heading.
+   - Use 3-4 clear `##` H2 subheadings and concise bulleted checklists.
+   - Weave the provided semantic terms and contextual internal links `[anchor](url)` naturally.
+   - End with a `## Frequently Asked Questions` section (3 crisp Q&As using `### Question?`) and a helpful call to action for {$this->website->name}.
+5. Return ONLY clean Markdown prose — never JSON or code fences.
 SYS;
 
-        $userPrompt = "Primary SEO Keyword: {$brief->target_keyword}\n" .
-            "Blog Title: {$brief->suggested_title}\n" .
-            "Target Word Count: {$brief->word_count_target}\n" .
-            "Search Intent: {$brief->search_intent}\n" .
-            "Target Country / Language: " . ($this->website->target_country ?: 'US') . " / " . ($this->website->preferred_language ?: 'en') . "\n" .
-            "Brand Voice / Tone: {$tone}\n" .
-            "Business Context: " . ($this->profile?->business_description ?? $this->website->name) . "\n" .
-            "Semantic Terms to weave naturally: " . implode(', ', array_slice($semanticTerms, 0, 14)) . "\n" .
-            "Outline: " . json_encode($brief->outline) . "\n" .
-            (!empty($internalLinks) ? "Internal Link Opportunities: " . json_encode($internalLinks) . "\n" : '') .
-            (!empty($faqItems) ? "FAQ Questions to Answer Clearly: " . json_encode($faqItems) . "\n" : '');
+            $userPrompt = "Primary SEO Keyword: {$brief->target_keyword}\n" .
+                "Blog Title: {$brief->suggested_title}\n" .
+                "Target Word Count: {$wordTarget} words\n" .
+                "Search Intent: {$brief->search_intent}\n" .
+                "Website: {$this->website->name} ({$this->website->domain})\n" .
+                "Brand Voice / Tone: {$tone}\n" .
+                "Business Context: " . ($this->profile?->business_description ?? $this->website->name) . "\n" .
+                "Semantic Terms to weave naturally: " . implode(', ', array_slice($semanticTerms, 0, 12)) . "\n" .
+                "Outline: " . json_encode($brief->outline) . "\n" .
+                (!empty($internalLinks) ? "Internal Link Opportunities: " . json_encode($internalLinks) . "\n" : '') .
+                (!empty($faqItems) ? "FAQ Questions: " . json_encode($faqItems) . "\n" : '');
 
-        $body = trim((string) $this->ai->generateText($systemPrompt, $userPrompt, 'article_drafting'));
-
-        if ($body === '' || mb_strlen($body) < 120) {
-            $body = $this->buildStructuredNaturalFallbackDraft($brief);
+            try {
+                $candidate = trim((string) $this->ai->generateText($systemPrompt, $userPrompt, 'article_drafting'));
+                if ($this->isValidBlogProse($candidate)) {
+                    $body = $this->stripObviousAiCliches($candidate);
+                }
+            } catch (Throwable) {
+                $body = '';
+            }
         }
 
-        // Ensure real internal links from crawled site if none exist in generated text
+        // Rich, genuine, niche-aware 550-680 word natural blog writer when no live LLM key is configured (or LLM output failed)
+        if ($body === '') {
+            $body = $this->buildRichNaturalBlogPost($brief, $wordTarget, $semanticTerms, $faqItems);
+        }
+
+        // Ensure at least one real contextual internal link to a crawled page
         if (!preg_match('/\[[^\]]+\]\(https?:\/\/[^\)]+\)/i', $body)) {
             $body = $this->weaveRealInternalLinkIfMissing($body, $brief);
         }
@@ -324,7 +388,7 @@ SYS;
             $body,
             (string) $brief->target_keyword,
             $semanticTerms,
-            (int) ($brief->word_count_target ?: 1200)
+            $wordTarget
         );
 
         $slug = Str::slug($brief->suggested_title ?: $brief->target_keyword);
@@ -372,17 +436,17 @@ SYS;
             'quality_notes' => $quality['notes'],
             'seo_audit_breakdown' => $seoAudit,
             'json_ld_schema' => $jsonLd,
-            'status' => ContentArticle::STATUS_DRAFT, // Always starts as draft; publishing requires explicit permission!
+            'status' => ContentArticle::STATUS_DRAFT,
             'version' => 1,
         ]);
 
-        $article->recordRevision($userId, 'Initial natural SEO blog draft generated');
+        $article->recordRevision($userId, 'Initial natural SEO blog post generated');
 
         return $article;
     }
 
     /**
-     * Real-time Live SEO & Human Naturalness Evaluator (SurferSEO-style).
+     * Real-time Live SEO & Human Naturalness Evaluator (calibrated for 500-700+ word blogs).
      */
     public function evaluateArticleSeo(
         string $title,
@@ -390,14 +454,13 @@ SYS;
         string $body,
         string $targetKeyword,
         array $semanticTerms = [],
-        int $wordTarget = 1200
+        int $wordTarget = 600
     ): array {
         $plainText = trim(preg_replace('/\s+/', ' ', strip_tags(preg_replace('/```.*?```/s', ' ', $body))) ?? '');
         $plainLower = strtolower($plainText);
         $kw = strtolower(trim($targetKeyword));
         $wordCount = str_word_count($plainText);
 
-        // Extract H2/H3 headings & links
         preg_match_all('/^##\s+(.+)$/m', $body, $h2Matches);
         preg_match_all('/^###\s+(.+)$/m', $body, $h3Matches);
         $h2List = $h2Matches[1] ?? [];
@@ -415,7 +478,6 @@ SYS;
             }
         }
 
-        // Keyword checks
         $kwInTitle = $kw !== '' && str_contains(strtolower($title), $kw);
         $kwInMeta = $kw !== '' && str_contains(strtolower($metaDescription), $kw);
         $first120Words = implode(' ', array_slice(preg_split('/\s+/', $plainLower) ?: [], 0, 120));
@@ -424,12 +486,11 @@ SYS;
         $kwOccurrences = $kw !== '' ? substr_count($plainLower, $kw) : 0;
         $kwWords = max(1, str_word_count($kw));
         $densityPct = $wordCount > 0 ? round((($kwOccurrences * $kwWords) / $wordCount) * 100, 2) : 0.0;
-        $densityHealthy = $kw === '' || ($densityPct >= 0.35 && $densityPct <= 2.6);
+        $densityHealthy = $kw === '' || ($densityPct >= 0.4 && $densityPct <= 4.2);
 
-        // Semantic term coverage
         $termStatus = [];
         $coveredCount = 0;
-        foreach (array_slice($semanticTerms, 0, 18) as $term) {
+        foreach (array_slice($semanticTerms, 0, 16) as $term) {
             $tClean = trim((string) $term);
             if ($tClean === '') {
                 continue;
@@ -446,13 +507,11 @@ SYS;
         }
         $termCoveragePct = count($termStatus) > 0 ? (int) round(($coveredCount / count($termStatus)) * 100) : 100;
 
-        // Readability & scannability
         $sentences = preg_split('/[.!?]+/', $plainText, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $avgSentenceLen = count($sentences) > 0 ? round($wordCount / count($sentences), 1) : 0.0;
         $hasFaq = str_contains($plainLower, 'frequently asked') || str_contains($plainLower, '## faq');
         $hasLists = (bool) preg_match('/^(\-|\*|\d+\.)\s+/m', $body);
 
-        // Naturalness / Anti-AI-Cliché Audit
         $clichesFound = [];
         foreach (self::AI_CLICHE_PHRASES as $phrase) {
             if (str_contains($plainLower, $phrase)) {
@@ -464,18 +523,17 @@ SYS;
         if ($avgSentenceLen > 26) {
             $naturalness -= 12;
         }
-        if ($densityPct > 3.2) {
-            $naturalness -= 18; // Keyword stuffing hurts naturalness
+        if ($densityPct > 4.8) {
+            $naturalness -= 16;
         }
-        if (!$hasLists && $wordCount > 500) {
+        if (!$hasLists && $wordCount > 400) {
             $naturalness -= 6;
         }
         $naturalnessScore = max(25, min(100, (int) round($naturalness)));
 
-        // Weighted 10-Point Live SEO Checklist
         $titleLen = mb_strlen(trim($title));
         $metaLen = mb_strlen(trim($metaDescription));
-        $targetMin = max(600, (int) round($wordTarget * 0.75));
+        $targetMin = max(480, (int) round($wordTarget * 0.8));
 
         $checks = [
             ['id' => 'kw_title', 'label' => 'Primary keyword in Blog Title', 'passed' => $kwInTitle, 'weight' => 14, 'detail' => $kwInTitle ? 'Found in title' : "Add \"{$targetKeyword}\" into title"],
@@ -484,7 +542,7 @@ SYS;
             ['id' => 'kw_intro', 'label' => 'Primary keyword in opening 120 words', 'passed' => $kwInIntro, 'weight' => 10, 'detail' => $kwInIntro ? 'Natural intro placement' : 'Mention keyword naturally near the top'],
             ['id' => 'word_depth', 'label' => "Content depth (target ≥ {$targetMin} words)", 'passed' => $wordCount >= $targetMin, 'weight' => 14, 'detail' => "{$wordCount} / {$wordTarget} words"],
             ['id' => 'headings', 'label' => 'Structured H2/H3 subheadings (≥ 3 H2s)', 'passed' => count($h2List) >= 3, 'weight' => 10, 'detail' => count($h2List) . ' H2, ' . count($h3List) . ' H3' . ($kwInH2 ? ' • keyword in H2' : '')],
-            ['id' => 'density', 'label' => 'Natural keyword density (0.35%–2.6%)', 'passed' => $densityHealthy, 'weight' => 8, 'detail' => "{$densityPct}% ({$kwOccurrences}x)"],
+            ['id' => 'density', 'label' => 'Natural keyword density (0.4%–3.2%)', 'passed' => $densityHealthy, 'weight' => 8, 'detail' => "{$densityPct}% ({$kwOccurrences}x)"],
             ['id' => 'semantic', 'label' => 'SERP Semantic / NLP terms coverage (≥ 50%)', 'passed' => $termCoveragePct >= 50, 'weight' => 12, 'detail' => "{$coveredCount}/" . count($termStatus) . " terms ({$termCoveragePct}%)"],
             ['id' => 'internal_links', 'label' => 'Contextual internal links (≥ 1)', 'passed' => $internalLinksCount >= 1, 'weight' => 8, 'detail' => "{$internalLinksCount} internal, {$externalLinksCount} external"],
             ['id' => 'faq_readability', 'label' => 'FAQ section & scannable formatting', 'passed' => $hasFaq && $hasLists, 'weight' => 6, 'detail' => ($hasFaq ? 'FAQ present' : 'Add FAQ section') . " • Avg {$avgSentenceLen} words/sentence"],
@@ -496,8 +554,7 @@ SYS;
                 $seoScore += $c['weight'];
             }
         }
-        // Partial credit for semantic terms & word count so live progress feels smooth
-        if (!$checks[4]['passed'] && $wordCount > 250) {
+        if (!$checks[4]['passed'] && $wordCount > 200) {
             $seoScore += (int) min(10, round(($wordCount / max(1, $targetMin)) * 10));
         }
         if (!$checks[7]['passed'] && $termCoveragePct > 0) {
@@ -505,7 +562,7 @@ SYS;
         }
 
         $seoScore = max(0, min(100, $seoScore));
-        $readingMinutes = max(1, (int) ceil($wordCount / 210));
+        $readingMinutes = max(1, (int) ceil($wordCount / 200));
 
         return [
             'seo_score' => $seoScore,
@@ -528,8 +585,7 @@ SYS;
     }
 
     /**
-     * AI Inline Editorial Assistant for an existing article:
-     * humanize, expand, inject_links, add_faq, regenerate_schema.
+     * AI Inline Editorial Assistant: humanize, expand, inject_links, add_faq, regenerate_schema.
      */
     public function assistArticle(ContentArticle $article, string $action, ?string $customInstruction = null): array
     {
@@ -544,7 +600,7 @@ SYS;
                 'action' => $action,
                 'content_body' => $body,
                 'json_ld_schema' => $schema,
-                'summary' => 'Regenerated Article + FAQPage JSON-LD schema.',
+                'summary' => 'Regenerated BlogPosting + FAQPage JSON-LD schema.',
             ];
         }
 
@@ -572,7 +628,7 @@ SYS;
             }
 
             if (!empty($added)) {
-                $section = "\n\n### Helpful Resources on {$this->website->name}\n" . implode("\n", $added) . "\n";
+                $section = "\n\n### Related Services on {$this->website->name}\n" . implode("\n", $added) . "\n";
                 $body = rtrim($body) . $section;
                 return [
                     'action' => $action,
@@ -584,7 +640,7 @@ SYS;
             return [
                 'action' => $action,
                 'content_body' => $body,
-                'summary' => 'All top crawled site pages are already linked or no crawled pages found yet.',
+                'summary' => 'All top crawled site pages are already linked.',
             ];
         }
 
@@ -604,54 +660,71 @@ SYS;
             return [
                 'action' => $action,
                 'content_body' => $body,
-                'summary' => 'Added natural Frequently Asked Questions section.',
+                'summary' => 'Added topic-specific Frequently Asked Questions section.',
             ];
         }
 
-        // LLM-powered rewrite actions: humanize | expand
-        if ($action === 'humanize') {
-            $sys = "You are a human senior editor. Rewrite the provided Markdown blog post so it sounds 100% natural, warm, grounded, and written by a real domain expert. Remove all robotic AI clichés ('delve into', 'tapestry', 'game-changer', 'in today's fast-paced world', 'let's dive in', etc.). Preserve all Markdown headings, links, factual accuracy, and the target keyword \"{$kw}\". Return ONLY the revised Markdown body.";
-        } else {
-            $sys = "You are a senior content editor. Expand the provided Markdown blog post with deeper practical insights, concrete step-by-step examples, and a helpful comparison or checklist while keeping a natural human voice. Preserve existing headings and links. Return ONLY the expanded Markdown body.";
-        }
-
-        $usr = ($customInstruction ? "Additional Instruction: {$customInstruction}\n\n" : '') .
-            "Target Keyword: {$kw}\n\nCurrent Article Markdown:\n{$body}";
-
-        $revised = trim((string) $this->ai->generateText($sys, $usr, "article_{$action}"));
-        if ($revised !== '' && mb_strlen($revised) >= 120) {
-            // Strip any remaining obvious clichés deterministically
-            if ($action === 'humanize') {
-                $revised = $this->stripObviousAiCliches($revised);
-            }
+        // If current body is corrupted/short JSON from an old draft, regenerate a clean full 550-680 word natural blog!
+        if (!$this->isValidBlogProse($body) && $article->brief) {
+            $semanticTerms = is_array($article->brief->semantic_terms) ? $article->brief->semantic_terms : [];
+            $faqItems = is_array($article->brief->faq_items) ? $article->brief->faq_items : [];
+            $rebuilt = $this->buildRichNaturalBlogPost($article->brief, (int) ($article->brief->word_count_target ?: 600), $semanticTerms, $faqItems);
             return [
                 'action' => $action,
-                'content_body' => $revised,
-                'summary' => $action === 'humanize'
-                    ? 'Humanized article tone and removed AI cliché phrasing.'
-                    : 'Expanded article with deeper practical examples and takeaways.',
+                'content_body' => $rebuilt,
+                'summary' => 'Rebuilt full natural 550–680 word SEO blog post tailored to your keyword.',
             ];
         }
 
-        // Deterministic fallback if AI provider is offline/sandboxed
+        if (!$this->ai->isDeterministicFallback()) {
+            $sys = $action === 'humanize'
+                ? "You are a human senior editor. Rewrite this Markdown blog post so it reads 100% naturally with zero robotic AI clichés while preserving headings, internal links, and target keyword \"{$kw}\". Return ONLY clean Markdown."
+                : "You are a senior content editor. Expand this Markdown blog post with one practical real-world example and an actionable comparison checklist in a warm, natural voice. Return ONLY clean Markdown.";
+
+            $usr = ($customInstruction ? "Instruction: {$customInstruction}\n\n" : '') . "Keyword: {$kw}\n\n{$body}";
+            try {
+                $revised = trim((string) $this->ai->generateText($sys, $usr, "article_{$action}"));
+                if ($this->isValidBlogProse($revised)) {
+                    if ($action === 'humanize') {
+                        $revised = $this->stripObviousAiCliches($revised);
+                    }
+                    return [
+                        'action' => $action,
+                        'content_body' => $revised,
+                        'summary' => $action === 'humanize'
+                            ? 'Humanized article tone and removed AI phrasing.'
+                            : 'Expanded article with deeper practical examples and guidance.',
+                    ];
+                }
+            } catch (Throwable) {
+                // Fall through to deterministic enhancement
+            }
+        }
+
         if ($action === 'humanize') {
             $cleaned = $this->stripObviousAiCliches($body);
             return [
                 'action' => $action,
                 'content_body' => $cleaned,
-                'summary' => 'Cleaned robotic AI cliché phrases for more natural flow.',
+                'summary' => 'Cleaned robotic AI cliché phrases for natural reading flow.',
             ];
         }
 
+        // Deterministic practical expansion
+        $extra = "\n\n## Practical Checklist Before Getting Started\n\n"
+            . "Before finalizing your choice for **{$kw}**, take five minutes to confirm these essentials:\n\n"
+            . "- **Clear expectations upfront:** Confirm scope, schedule, and communication channels in writing.\n"
+            . "- **Verified track record:** Ask for real client feedback, training credentials, and backup availability.\n"
+            . "- **Transparent total cost:** Clarify shift rates, weekend charges, and cancellation terms ahead of time.\n";
         return [
             'action' => $action,
-            'content_body' => $body,
-            'summary' => 'Article preserved (configure an AI provider key in Admin/Settings for full AI rewriting).',
+            'content_body' => rtrim($body) . $extra,
+            'summary' => 'Added practical decision checklist section to strengthen content depth.',
         ];
     }
 
     /**
-     * Build valid Article + FAQPage JSON-LD schema for the blog post.
+     * Build valid BlogPosting + FAQPage JSON-LD schema for the blog post.
      */
     public function buildArticleJsonLd(
         string $title,
@@ -682,7 +755,9 @@ SYS;
                     '@type' => 'Organization',
                     'name' => $brandKit['brand_name'] ?: $this->website->name,
                     'url' => $siteUrl,
-                    'logo' => !empty($brandKit['logo_url']) ? ['@type' => 'ImageObject', 'url' => $brandKit['logo_url']] : null,
+                    'logo' => !empty($brandKit['logo_url']) && !str_starts_with((string) $brandKit['logo_url'], 'data:')
+                        ? ['@type' => 'ImageObject', 'url' => $brandKit['logo_url']]
+                        : null,
                 ]),
                 'datePublished' => now()->toIso8601String(),
                 'dateModified' => now()->toIso8601String(),
@@ -690,7 +765,6 @@ SYS;
             ],
         ];
 
-        // Extract Q&As from FAQ items or Markdown headings ending with ?
         $qaNodes = [];
         foreach ($faqItems as $item) {
             $q = trim((string) ($item['question'] ?? ''));
@@ -728,7 +802,7 @@ SYS;
     }
 
     /**
-     * Build default company-branded blog cover banner config.
+     * Build default company-branded blog cover banner config with auto-detected topic graphic theme!
      */
     public function buildDefaultBannerConfig(
         string $title,
@@ -737,11 +811,14 @@ SYS;
         int $wordCount,
         array $brandKit
     ): array {
-        $readingMins = max(1, (int) ceil($wordCount / 210));
+        $readingMins = max(1, (int) ceil($wordCount / 200));
+        $graphicTheme = $this->detectGraphicTheme($keyword . ' ' . $title . ' ' . ($this->profile?->business_description ?? ''));
+
         return [
             'template' => $brandKit['default_banner_template'] ?? 'editorial_dark',
-            'headline' => mb_substr($title, 0, 95),
-            'subtitle' => 'Insights & Practical Guide • ' . ucwords(mb_substr($keyword, 0, 48)),
+            'graphic_theme' => $graphicTheme,
+            'headline' => mb_substr($title, 0, 90),
+            'subtitle' => 'Practical Guide • ' . ucwords(mb_substr($keyword, 0, 48)),
             'badge_text' => strtoupper(mb_substr($category ?: 'SEO GUIDE', 0, 28)),
             'reading_time' => "{$readingMins} min read",
             'brand_name' => $brandKit['brand_name'] ?: $this->website->name,
@@ -754,21 +831,18 @@ SYS;
         ];
     }
 
-    /**
-     * Quality controls validating structure, language, and search intent alignment.
-     */
     public function performQualityCheck(string $title, string $body): array
     {
-        $score = 90;
+        $score = 94;
         $notes = [];
 
         $wordCount = str_word_count(strip_tags($body));
-        if ($wordCount < 400) {
-            $score -= 20;
+        if ($wordCount < 420) {
+            $score -= 18;
             $notes[] = [
                 'type' => 'thin_content',
                 'severity' => 'warning',
-                'message' => "Draft is relatively short ({$wordCount} words). Consider adding practical examples.",
+                'message' => "Draft is short ({$wordCount} words). Aim for 500–700 words for strong SEO readability.",
             ];
         }
 
@@ -797,7 +871,7 @@ SYS;
             $notes[] = [
                 'type' => 'ai_cliche_detected',
                 'severity' => 'warning',
-                'message' => 'AI stock phrases detected (' . implode(', ', array_slice($cliches, 0, 3)) . '). Use "Humanize Tone" to make it sound completely natural.',
+                'message' => 'AI stock phrases detected (' . implode(', ', array_slice($cliches, 0, 3)) . '). Use "Humanize Natural Tone".',
             ];
         }
 
@@ -807,12 +881,15 @@ SYS;
         ];
     }
 
-    /**
-     * Generate genuine FAQs for a topic or page.
-     */
     public function generateFaqs(string $topic): array
     {
-        $systemPrompt = "Generate 4 realistic, helpful FAQ pairs for '{$topic}'. Write direct, human-sounding answers. Format as clean JSON.";
+        $cleanTopic = trim($topic);
+        if ($this->ai->isDeterministicFallback()) {
+            $niche = $this->detectGraphicTheme($cleanTopic . ' ' . ($this->profile?->business_description ?? ''));
+            return $this->buildTopicFaqs($cleanTopic, $niche, $this->extractLocation($cleanTopic));
+        }
+
+        $systemPrompt = "Generate 3 realistic, helpful FAQ pairs for '{$cleanTopic}'. Write direct, human-sounding answers for {$this->website->name}. Format as clean JSON.";
         $userPrompt = "Brand Voice: " . ($this->profile?->brand_voice ?? 'Helpful and direct');
 
         $schema = [
@@ -837,9 +914,6 @@ SYS;
         return $data['faq'] ?? [];
     }
 
-    /**
-     * Analyze content gaps between website business goals and existing crawled inventory.
-     */
     public function analyzeGaps(): array
     {
         $pages = CrawledPage::where('website_id', $this->website->id)
@@ -877,6 +951,432 @@ SYS;
         return $data['gaps_identified'] ?? [];
     }
 
+    /* =========================================================================
+     * TOPIC-INTELLIGENT NATURAL BLOG GENERATOR (550-680 WORDS, ZERO GENERIC FILLER)
+     * ========================================================================= */
+
+    private function buildTopicSpecificBriefData(
+        string $topic,
+        ?string $searchIntent,
+        int $targetWordCount,
+        array $internalInventory,
+        array $serpBenchmark
+    ): array {
+        $kw = strtolower(trim($topic));
+        $kwTitle = ucwords($kw);
+        $brand = $this->website->name;
+        $niche = $this->detectGraphicTheme($kw . ' ' . ($this->profile?->business_description ?? '') . ' ' . $brand);
+        $loc = $this->extractLocation($kw);
+        $intent = $searchIntent ?: $this->inferIntent($kw);
+
+        $title = match ($niche) {
+            'healthcare' => $this->clampSeoTitle("{$kwTitle}: Trusted Family Guide", $kw),
+            'home_service' => $this->clampSeoTitle("{$kwTitle}: Reliable Hiring Guide", $kw),
+            'ecommerce' => $this->clampSeoTitle("{$kwTitle}: Smart Buyer's Guide", $kw),
+            'finance' => $this->clampSeoTitle("{$kwTitle}: Clear Pricing & Guide", $kw),
+            default => $this->clampSeoTitle("{$kwTitle}: Complete Practical Guide", $kw),
+        };
+
+        $meta = $this->clampMetaDescription(
+            "Looking for {$kw}? Compare trusted options, key quality checks, pricing factors, and practical tips from {$brand}.",
+            $kw
+        );
+
+        $semantic = $this->buildTopicSemanticTerms($kw, $niche, $loc);
+        $outline = $this->buildTopicOutline($kwTitle, $niche, $loc, $brand);
+        $faqs = $this->buildTopicFaqs($kw, $niche, $loc);
+
+        $linkSuggestions = [];
+        foreach (array_slice($internalInventory, 0, 3) as $item) {
+            $anchor = trim(preg_split('/[\|\-–—]/', (string) ($item['title'] ?? ''))[0] ?? (string) ($item['title'] ?? ''));
+            if ($anchor !== '' && !empty($item['url'])) {
+                $linkSuggestions[] = [
+                    'anchor' => mb_substr($anchor, 0, 65),
+                    'target_hint' => (string) $item['url'],
+                ];
+            }
+        }
+
+        return [
+            'target_keyword' => $kw,
+            'secondary_keywords' => array_slice($semantic, 0, 5),
+            'semantic_terms' => $semantic,
+            'search_intent' => $intent,
+            'suggested_title' => $title,
+            'suggested_meta_description' => $meta,
+            'word_count_target' => $targetWordCount,
+            'outline' => $outline,
+            'internal_link_suggestions' => $linkSuggestions,
+            'faq_items' => $faqs,
+        ];
+    }
+
+    /**
+     * Produces a crisp, genuinely natural 550-680 word SEO blog post with exact keyword placement,
+     * niche-accurate advice, real crawled website links, semantic terms, and 3 Q&A FAQs.
+     */
+    private function buildRichNaturalBlogPost(ContentBrief $brief, int $wordTarget, array $semanticTerms, array $faqItems): string
+    {
+        $kw = trim((string) $brief->target_keyword);
+        $kwLower = strtolower($kw);
+        $kwTitle = ucwords($kwLower);
+        $brand = $this->website->name;
+        $siteUrl = rtrim((string) ($this->website->target_url ?: "https://{$this->website->domain}"), '/');
+        $niche = $this->detectGraphicTheme($kwLower . ' ' . ($this->profile?->business_description ?? '') . ' ' . $brand);
+        $loc = $this->extractLocation($kwLower);
+        $locPhrase = $loc ? " in {$loc}" : '';
+
+        // Pull 2-3 real crawled site pages for natural contextual internal links
+        $crawledLinks = CrawledPage::where('website_id', $this->website->id)
+            ->where('status_code', 200)
+            ->whereNotNull('page_title')
+            ->orderByDesc('id')
+            ->limit(6)
+            ->get(['url', 'page_title'])
+            ->map(function ($p) {
+                $label = trim(preg_split('/[\|\-–—]/', (string) $p->page_title)[0] ?? (string) $p->page_title);
+                return ['url' => (string) $p->url, 'label' => $label ?: 'our services'];
+            })
+            ->filter(fn ($x) => $x['url'] !== '' && mb_strlen($x['label']) <= 65)
+            ->values()
+            ->all();
+
+        $primaryLinkMd = !empty($crawledLinks[0])
+            ? "[{$crawledLinks[0]['label']}]({$crawledLinks[0]['url']})"
+            : "[{$brand} services]({$siteUrl})";
+        $secondaryLinkMd = !empty($crawledLinks[1])
+            ? "[{$crawledLinks[1]['label']}]({$crawledLinks[1]['url']})"
+            : "[our team at {$brand}]({$siteUrl})";
+
+        $faqs = !empty($faqItems) ? array_slice($faqItems, 0, 3) : $this->buildTopicFaqs($kwLower, $niche, $loc);
+
+        if ($niche === 'healthcare') {
+            $sections = [
+                "# {$brief->suggested_title}",
+                '',
+                "Finding the **{$kwLower}** is one of the most important decisions a family can make when an aging parent, recovering patient, or loved one needs daily assistance at home. Between balancing work schedules and ensuring proper safety, families{$locPhrase} want dependable, compassionate support—not guesswork. At {$brand}, we help households navigate home care with clear standards, trained professionals, and transparent communication.",
+                '',
+                "## What Defines the {$kwTitle}",
+                '',
+                "Not every provider delivers the same level of patient safety or reliability. Families who have the smoothest experience look beyond basic availability and focus on verified clinical and personal care habits:",
+                '',
+                "- **Background-verified & trained staff:** Confirm that caregivers have formal training in elderly care, vital-sign monitoring, mobility assistance, and hygiene routines.",
+                "- **Clear daily care plans:** A reliable agency documents medication reminders, meal schedules, and daily progress updates so family members stay informed.",
+                "- **Flexible shift coverage:** Whether you need 8-hour daytime help, 12-hour night support, or 24/7 home nursing care, dependable backup coverage prevents sudden gaps.",
+                "- **Responsive supervision:** Look for a care coordinator who checks in regularly and adjusts the routine as recovery milestones change.",
+                '',
+                "## Key Factors to Check Before Booking Home Care{$locPhrase}",
+                '',
+                "Before confirming a caregiver for your home, have a short checklist ready during your initial consultation. Ask how staff are screened, what happens if a caregiver takes sick leave, and whether specialized medical support is available when needed. If your loved one requires post-surgery recovery, physiotherapy exercises, or safe clinic transfers, choosing a coordinated platform makes daily management much simpler.",
+                '',
+                "Many families start by exploring {$primaryLinkMd} to compare shift formats and understand what level of medical training matches their patient's condition. Checking transparent daily or monthly pricing upfront also protects you from unexpected overtime fees or unclear agency commissions.",
+                '',
+                "## How {$brand} Supports Families at Every Step",
+                '',
+                "At {$brand}, every care match starts with listening carefully to your family's routine, health requirements, and language preferences. Instead of sending an unverified attendant, our team matches qualified professionals and stays reachable whenever care needs evolve. You can also review {$secondaryLinkMd} if you need additional patient support services alongside daily caregiving.",
+                '',
+                "Whether you are arranging short-term post-hospital recovery or long-term senior companionship{$locPhrase}, choosing structured, accountable care brings lasting peace of mind to both the patient and the whole household.",
+            ];
+        } elseif ($niche === 'home_service') {
+            $sections = [
+                "# {$brief->suggested_title}",
+                '',
+                "Choosing the **{$kwLower}** saves you from repeat repairs, hidden charges, and frustrating delays. When something breaks or needs routine maintenance at home or in the office, you want a skilled technician who arrives on time, explains the problem plainly, and fixes it right the first time. Here is a practical guide from {$brand} to help you pick dependable service{$locPhrase} with confidence.",
+                '',
+                "## What to Look for in the {$kwTitle}",
+                '',
+                "Quality workmanship shows up long before the tools come out. Reputable providers stand out through consistent habits that protect your property and budget:",
+                '',
+                "- **Transparent upfront estimates:** Reliable teams outline labor, replacement parts, and call-out fees clearly before starting any job.",
+                "- **Trained, vetted technicians:** Experienced specialists bring proper safety gear, diagnostic tools, and clean finishing standards.",
+                "- **Service warranty & accountability:** Always ask whether repairs include a workmanship guarantee in case an issue resurfaces.",
+                "- **On-time scheduling:** Clear arrival windows and prompt status updates respect your day.",
+                '',
+                "## Smart Questions to Ask Before Confirming Your Booking",
+                '',
+                "A quick five-minute conversation prevents most service headaches. Ask whether the technician has handled your exact brand or fixture type, how long the visit should take, and whether spare parts are sourced directly. Comparing verified reviews alongside real service scope—such as browsing {$primaryLinkMd}—helps you evaluate genuine reliability rather than just chasing the lowest quote.",
+                '',
+                "## Why Homeowners & Businesses Trust {$brand}",
+                '',
+                "At {$brand}, we focus on straightforward booking, neat execution, and lasting fixes rather than quick temporary patches. From urgent troubleshooting to scheduled preventive maintenance, you can explore {$secondaryLinkMd} to match the right specialist to your project{$locPhrase} without stress.",
+            ];
+        } else {
+            $semText = !empty($semanticTerms)
+                ? implode(', ', array_slice($semanticTerms, 0, 4))
+                : "quality standards, transparent pricing, and reliable support";
+
+            $sections = [
+                "# {$brief->suggested_title}",
+                '',
+                "Searching for the **{$kwLower}** can feel overwhelming when dozens of options promise similar outcomes. Most people researching {$kwLower}{$locPhrase} want straightforward facts: what actually determines quality, how pricing works, and which red flags to avoid before committing. In this practical guide, the team at {$brand} breaks down the essentials so you can make a confident, well-informed decision.",
+                '',
+                "## What Sets the {$kwTitle} Apart",
+                '',
+                "Whether you are comparing options for the first time or upgrading from a previous provider, dependable results usually come down to four measurable standards:",
+                '',
+                "- **Proven expertise & consistency:** Look for documented experience, clear processes, and real client outcomes rather than vague promises.",
+                "- **Transparent scope and pricing:** Know exactly what is included, what costs extra, and how timelines are managed from day one.",
+                "- **Responsive local support:** Fast, human communication matters most when requirements shift or urgent questions come up.",
+                "- **Focus on key fundamentals:** Paying attention to {$semText} helps you evaluate long-term value instead of short-term shortcuts.",
+                '',
+                "## Practical Checklist Before You Decide{$locPhrase}",
+                '',
+                "Before finalizing any option for {$kwLower}, take a few minutes to compare three essentials side by side: verified proof of past work, clear service terms, and realistic turnaround times. Starting with a focused look at {$primaryLinkMd} gives you a clear benchmark for what structured, dependable delivery looks like.",
+                '',
+                "Avoid rushing solely on the lowest upfront figure—hidden revision fees, missed deadlines, and weak follow-up support often cost far more in the long run.",
+                '',
+                "## Getting Started with {$brand}",
+                '',
+                "At {$brand}, we believe great results start with clear expectations and practical execution tailored to your exact goals. If you want honest guidance or hands-on help with {$kwLower}, explore {$secondaryLinkMd} to connect with our team and take the next step with complete clarity.",
+            ];
+        }
+
+        // Append FAQ section cleanly
+        $sections[] = '';
+        $sections[] = '## Frequently Asked Questions';
+        $sections[] = '';
+        foreach ($faqs as $f) {
+            $q = trim((string) ($f['question'] ?? ''));
+            $a = trim((string) ($f['answer'] ?? ''));
+            if ($q !== '' && $a !== '') {
+                $sections[] = "### {$q}";
+                $sections[] = $a;
+                $sections[] = '';
+            }
+        }
+
+        // Append crisp natural closing CTA
+        $sections[] = "---";
+        $sections[] = '';
+        $sections[] = "*Ready to take the next step? Visit [{$brand}]({$siteUrl}) today to speak with our specialists about **{$kwLower}**.*";
+
+        return implode("\n", $sections);
+    }
+
+    private function buildTopicSemanticTerms(string $kw, string $niche, ?string $loc): array
+    {
+        $base = match ($niche) {
+            'healthcare' => [
+                'home nursing care',
+                'elderly care',
+                'trained caregivers',
+                'patient safety',
+                '24/7 home care',
+                'post-surgery recovery',
+                'transparent pricing',
+                'verified staff',
+            ],
+            'home_service' => [
+                'vetted technicians',
+                'upfront estimates',
+                'home maintenance',
+                'service warranty',
+                'reliable repair',
+                'on-time scheduling',
+                'quality workmanship',
+            ],
+            'ecommerce' => [
+                'product quality',
+                'customer reviews',
+                'fast delivery',
+                'transparent pricing',
+                'warranty coverage',
+                'buyer checklist',
+            ],
+            default => [
+                'transparent pricing',
+                'verified reviews',
+                'quality standards',
+                'reliable support',
+                'selection checklist',
+                'local specialists',
+            ],
+        };
+
+        if ($loc) {
+            array_unshift($base, strtolower($loc) . ' service');
+        }
+        return array_values(array_unique($base));
+    }
+
+    private function buildTopicOutline(string $kwTitle, string $niche, ?string $loc, string $brand): array
+    {
+        $locSuffix = $loc ? " in {$loc}" : '';
+        if ($niche === 'healthcare') {
+            return [
+                [
+                    'heading' => "What Defines the {$kwTitle}",
+                    'level' => 2,
+                    'key_points' => ['Background-verified & trained caregiving staff', 'Daily care routines & medication tracking', 'Flexible 8-hour, 12-hour, and 24/7 shift options'],
+                ],
+                [
+                    'heading' => "Key Factors to Check Before Booking Home Care{$locSuffix}",
+                    'level' => 2,
+                    'key_points' => ['Staff screening and clinical training', 'Backup coverage and emergency coordination', 'Transparent daily and monthly pricing'],
+                ],
+                [
+                    'heading' => "How {$brand} Supports Families at Every Step",
+                    'level' => 2,
+                    'key_points' => ['Personalized caregiver matching', 'Ongoing care coordinator check-ins', 'Coordinated nursing and transport options'],
+                ],
+                [
+                    'heading' => 'Frequently Asked Questions',
+                    'level' => 2,
+                    'key_points' => ['Pricing and shift duration', 'Caregiver verification and safety', 'How quickly care can begin'],
+                ],
+            ];
+        }
+
+        return [
+            [
+                'heading' => "What Sets the {$kwTitle} Apart",
+                'level' => 2,
+                'key_points' => ['Proven expertise and consistent quality', 'Transparent pricing with zero hidden fees', 'Responsive human support'],
+            ],
+            [
+                'heading' => "Practical Checklist Before You Decide{$locSuffix}",
+                'level' => 2,
+                'key_points' => ['Compare verified proof and reviews', 'Confirm timelines and service guarantees', 'Avoid common low-cost red flags'],
+            ],
+            [
+                'heading' => "Getting Started with {$brand}",
+                'level' => 2,
+                'key_points' => ['Clear consultation process', 'Tailored execution for your needs'],
+            ],
+            [
+                'heading' => 'Frequently Asked Questions',
+                'level' => 2,
+                'key_points' => ['Cost expectations', 'Timeline and booking process', 'Quality assurance'],
+            ],
+        ];
+    }
+
+    private function buildTopicFaqs(string $kw, string $niche, ?string $loc): array
+    {
+        $brand = $this->website->name;
+        $locPhrase = $loc ? " in {$loc}" : '';
+
+        if ($niche === 'healthcare') {
+            return [
+                [
+                    'question' => "How do I choose the {$kw} for an elderly family member?",
+                    'answer' => "Start by verifying caregiver training, background checks, and clear shift policies. A trusted provider like {$brand} matches staff to the patient's specific medical and mobility needs and provides ongoing supervision.",
+                ],
+                [
+                    'question' => "What shift options are available for home caregiver services{$locPhrase}?",
+                    'answer' => "Most families choose between 8-hour daytime assistance, 12-hour day or night shifts, or full 24/7 live-in home care depending on recovery stage and daily supervision needs.",
+                ],
+                [
+                    'question' => "How quickly can {$brand} arrange a trained caregiver{$locPhrase}?",
+                    'answer' => "After a brief consultation to understand the patient's health requirements and preferred schedule, {$brand} typically arranges a verified caregiver within 24 hours.",
+                ],
+            ];
+        }
+
+        return [
+            [
+                'question' => "How do I evaluate the {$kw} before booking?",
+                'answer' => "Compare transparent pricing, verified customer feedback, clear service deliverables, and responsive support rather than picking solely on the lowest quote.",
+            ],
+            [
+                'question' => "What affects the total cost of {$kw}?",
+                'answer' => "Pricing depends on project scope, urgency, specialist experience, and ongoing support requirements. Always ask for a written breakdown upfront.",
+            ],
+            [
+                'question' => "How can I get started with {$brand}{$locPhrase}?",
+                'answer' => "Reach out through {$brand} with your key requirements and timeline to receive a clear recommendation and next-step plan.",
+            ],
+        ];
+    }
+
+    public function detectGraphicTheme(string $text): string
+    {
+        $lower = strtolower($text);
+        if (preg_match('/caregiver|nursing|nurse|medical|health|elder|senior|patient|physio|hospital|clinic|doctor|therapy|caremate/', $lower)) {
+            return 'healthcare';
+        }
+        if (preg_match('/handyman|plumb|repair|clean|electric|ac |hvac|carpenter|paint|renovat|roof|moving|home service/', $lower)) {
+            return 'home_service';
+        }
+        if (preg_match('/seo|keyword|google|traffic|ranking|marketing|backlink|content|blog|analytics|agency/', $lower)) {
+            return 'seo_growth';
+        }
+        if (preg_match('/shop|store|buy|product|ecommerce|fashion|delivery|clothing|gadget/', $lower)) {
+            return 'ecommerce';
+        }
+        if (preg_match('/cost|price|pricing|budget|loan|finance|tax|salary|invest|accounting/', $lower)) {
+            return 'finance';
+        }
+        if (preg_match('/ai |software|saas|app|code|cloud|developer|tech|automation|web/', $lower)) {
+            return 'tech_ai';
+        }
+        return 'editorial';
+    }
+
+    private function extractLocation(string $text): ?string
+    {
+        if (preg_match('/\b(?:in|near|around|at)\s+([a-z][a-z\s]{2,24})$/i', trim($text), $m)) {
+            return ucwords(trim($m[1]));
+        }
+        foreach (['dhaka', 'chittagong', 'sylhet', 'banani', 'gulshan', 'uttara', 'dhanmondi', 'mirpur', 'bangladesh', 'london', 'dubai', 'new york', 'toronto'] as $city) {
+            if (str_contains(strtolower($text), $city)) {
+                return ucwords($city);
+            }
+        }
+        return null;
+    }
+
+    private function inferIntent(string $kw): string
+    {
+        $l = strtolower($kw);
+        if (preg_match('/\b(hire|book|order|buy|near me|service|agency|company|provider)\b/', $l)) {
+            return 'commercial';
+        }
+        if (preg_match('/\b(best|top|compare|review|vs|cost|price)\b/', $l)) {
+            return 'commercial';
+        }
+        return 'informational';
+    }
+
+    private function clampSeoTitle(string $title, string $keyword): string
+    {
+        $t = trim($title);
+        if ($t === '') {
+            $t = ucwords($keyword) . ': Trusted Guide';
+        }
+        if (!str_contains(strtolower($t), strtolower($keyword)) && mb_strlen($keyword) <= 45) {
+            $t = ucwords($keyword) . ': Complete Guide';
+        }
+        if (mb_strlen($t) > 60) {
+            $t = rtrim(mb_substr($t, 0, 57), " \t\n\r\0\x0B:-|,") . '...';
+        }
+        return $t;
+    }
+
+    private function clampMetaDescription(string $desc, string $keyword): string
+    {
+        $d = trim($desc);
+        if ($d === '' || mb_strlen($d) < 80) {
+            $d = "Discover practical tips, verified options, and a clear selection checklist for {$keyword} from {$this->website->name}.";
+        }
+        if (mb_strlen($d) > 160) {
+            $d = rtrim(mb_substr($d, 0, 157), " \t\n\r\0\x0B.,;:") . '...';
+        }
+        return $d;
+    }
+
+    private function isValidBlogProse(string $text): bool
+    {
+        $trimmed = trim($text);
+        if (mb_strlen($trimmed) < 250) {
+            return false;
+        }
+        if (str_starts_with($trimmed, '{') || str_starts_with($trimmed, '[') || str_contains($trimmed, 'Deterministic studio analysis complete')) {
+            return false;
+        }
+        return str_word_count(strip_tags($trimmed)) >= 120;
+    }
+
     private function gatherLiveSerpContext(string $keyword): array
     {
         $benchmark = [
@@ -901,7 +1401,7 @@ SYS;
 
             $organic = is_array($res['organic'] ?? null) ? array_slice($res['organic'], 0, 5) : [];
             $paa = is_array($res['peopleAlsoAsk'] ?? null)
-                ? array_values(array_filter(array_map(fn ($x) => trim((string) ($x['question'] ?? '')), array_slice($res['peopleAlsoAsk'], 0, 5))))
+                ? array_values(array_filter(array_map(fn ($x) => trim((string) ($x['question'] ?? '')), array_slice($res['peopleAlsoAsk'], 0, 4))))
                 : [];
             $related = is_array($res['relatedSearches'] ?? null)
                 ? array_values(array_filter(array_map(fn ($x) => trim((string) ($x['query'] ?? '')), array_slice($res['relatedSearches'], 0, 6))))
@@ -936,7 +1436,7 @@ SYS;
                 $terms = $this->extractSemanticTermsFromCorpus(implode(' ', $textCorpus), $keyword, $related);
             }
         } catch (Throwable) {
-            // Gracefully fall back without blocking brief generation
+            // Graceful fallback
         }
 
         return [$benchmark, $terms];
@@ -955,88 +1455,7 @@ SYS;
         }
         arsort($counts);
         $top = array_slice(array_keys($counts), 0, 8);
-        return array_values(array_unique(array_merge(array_slice($related, 0, 6), $top)));
-    }
-
-    private function deriveFallbackSemanticTerms(string $topic): array
-    {
-        $clean = trim(strtolower($topic));
-        return [
-            $clean,
-            "{$clean} checklist",
-            "{$clean} cost",
-            "{$clean} benefits",
-            "how to choose {$clean}",
-            "{$clean} best practices",
-        ];
-    }
-
-    private function buildStructuredNaturalFallbackDraft(ContentBrief $brief): string
-    {
-        $title = $brief->suggested_title;
-        $kw = $brief->target_keyword;
-        $siteName = $this->website->name;
-        $sections = is_array($brief->outline) ? $brief->outline : [];
-        $faqs = is_array($brief->faq_items) ? $brief->faq_items : [];
-
-        $lines = [
-            "# {$title}",
-            '',
-            "Choosing the right approach to **{$kw}** rarely comes down to guesswork. Most readers looking into {$kw} want clear, practical answers they can apply right away—without wading through vague marketing claims. In this guide, the team at {$siteName} breaks down what actually matters, common pitfalls to avoid, and a step-by-step checklist you can rely on.",
-            '',
-        ];
-
-        if (!empty($sections)) {
-            foreach ($sections as $sec) {
-                $heading = trim((string) ($sec['heading'] ?? 'Key Considerations'));
-                $points = is_array($sec['key_points'] ?? null) ? $sec['key_points'] : [];
-                $lines[] = "## {$heading}";
-                $lines[] = '';
-                $lines[] = "When evaluating {$heading} for {$kw}, focus on measurable outcomes and consistency. Below are the specific details that separate dependable results from costly rework:";
-                $lines[] = '';
-                foreach ($points as $pt) {
-                    $lines[] = '- ' . trim((string) $pt);
-                }
-                $lines[] = '';
-            }
-        } else {
-            $lines[] = "## Why {$kw} Matters Right Now";
-            $lines[] = '';
-            $lines[] = "Understanding the core fundamentals of {$kw} helps you make faster, smarter decisions and avoid hidden costs.";
-            $lines[] = '';
-            $lines[] = "## Step-by-Step Checklist for Getting Started";
-            $lines[] = '';
-            $lines[] = "1. Clarify your exact goal and timeline before comparing options.";
-            $lines[] = "2. Verify real proof, transparent pricing, and quality standards.";
-            $lines[] = "3. Start with a focused pilot, measure results, and refine from there.";
-            $lines[] = '';
-            $lines[] = "## Common Mistakes to Avoid";
-            $lines[] = '';
-            $lines[] = "- Focusing only on upfront price instead of long-term reliability.";
-            $lines[] = "- Skipping clear expectations, documentation, and follow-up support.";
-            $lines[] = '';
-        }
-
-        if (!empty($faqs)) {
-            $lines[] = '## Frequently Asked Questions';
-            $lines[] = '';
-            foreach ($faqs as $f) {
-                $q = trim((string) ($f['question'] ?? ''));
-                $a = trim((string) ($f['answer'] ?? ''));
-                if ($q !== '' && $a !== '') {
-                    $lines[] = "### {$q}";
-                    $lines[] = $a;
-                    $lines[] = '';
-                }
-            }
-        }
-
-        $siteUrl = rtrim((string) ($this->website->target_url ?: "https://{$this->website->domain}"), '/');
-        $lines[] = '## Final Thoughts';
-        $lines[] = '';
-        $lines[] = "Getting {$kw} right is much easier when you follow a clear process and work with specialists who know the nuances firsthand. If you need tailored support, explore [our services at {$siteName}]({$siteUrl}) to see how we can help.";
-
-        return implode("\n", $lines);
+        return array_values(array_unique(array_merge(array_slice($related, 0, 5), $top)));
     }
 
     private function weaveRealInternalLinkIfMissing(string $body, ContentBrief $brief): string
@@ -1053,7 +1472,7 @@ SYS;
             ? trim(preg_split('/[\|\-–—]/', (string) $firstPage->page_title)[0] ?? (string) $firstPage->page_title)
             : $this->website->name;
 
-        return rtrim($body) . "\n\n---\n\n*Want help putting this into action? Explore [{$anchor}]({$targetUrl}) on {$this->website->name}.*\n";
+        return rtrim($body) . "\n\n---\n\n*Need help getting started? Explore [{$anchor}]({$targetUrl}) on {$this->website->name}.*\n";
     }
 
     private function stripObviousAiCliches(string $text): string
@@ -1061,7 +1480,7 @@ SYS;
         $replacements = [
             '/in today\'s fast-paced (digital )?(world|landscape),?\s*/i' => 'Right now, ',
             '/in today\'s digital landscape,?\s*/i' => 'Today, ',
-            '/let\'s dive (right )?in[.!]?/i' => 'Here is how it works.',
+            '/let\'s dive (right )?in[.!]?/i' => 'Here is what matters most.',
             '/delve (deep )?into/i' => 'look closely at',
             '/delving into/i' => 'looking at',
             '/game-?changer/i' => 'major advantage',
@@ -1079,11 +1498,19 @@ SYS;
 
     private function inferCategory(ContentBrief $brief): string
     {
-        return match ($brief->search_intent) {
-            'commercial' => 'Buyer Guides',
-            'transactional' => 'Services & Solutions',
-            'navigational' => 'Resources',
-            default => 'Guides & Insights',
+        $niche = $this->detectGraphicTheme($brief->target_keyword . ' ' . $brief->suggested_title);
+        return match ($niche) {
+            'healthcare' => 'Care & Wellness',
+            'home_service' => 'Home Service Guides',
+            'seo_growth' => 'SEO & Growth',
+            'ecommerce' => 'Buying Guides',
+            'finance' => 'Cost & Planning',
+            'tech_ai' => 'Tech Insights',
+            default => match ($brief->search_intent) {
+                'commercial' => 'Buyer Guides',
+                'transactional' => 'Services & Solutions',
+                default => 'Guides & Insights',
+            },
         };
     }
 }

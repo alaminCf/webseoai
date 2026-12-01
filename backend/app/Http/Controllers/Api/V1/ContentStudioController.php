@@ -551,7 +551,7 @@ class ContentStudioController extends Controller
         $validated = $request->validate([
             'keyword' => ['required', 'string', 'max:250'],
             'search_intent' => ['nullable', 'string', Rule::in(['informational', 'commercial', 'transactional', 'navigational'])],
-            'target_word_count' => ['nullable', 'integer', 'min:500', 'max:4500'],
+            'target_word_count' => ['nullable', 'integer', 'min:400', 'max:4500'],
             'source_type' => ['nullable', 'string', 'max:45'],
             'source_metadata' => ['nullable', 'array'],
             'tone' => ['nullable', 'string', 'max:200'],
@@ -563,7 +563,7 @@ class ContentStudioController extends Controller
             $website,
             $validated['keyword'],
             $validated['search_intent'] ?? null,
-            (int) ($validated['target_word_count'] ?? 1400),
+            (int) ($validated['target_word_count'] ?? 600),
             $request->user()->id,
             $validated['source_type'] ?? 'competitor_keyword',
             $validated['source_metadata'] ?? null,

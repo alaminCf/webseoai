@@ -181,7 +181,7 @@ class ContentStudioProTest extends TestCase
             ->postJson("/api/v1/websites/{$this->website->id}/content/generate-blog", [
                 'keyword' => 'elderly caregiver cost in dhaka',
                 'search_intent' => 'commercial',
-                'target_word_count' => 1400,
+                'target_word_count' => 600,
                 'source_type' => 'competitor_keyword',
                 'skip_live_serp' => true,
             ]);
@@ -192,8 +192,14 @@ class ContentStudioProTest extends TestCase
             ->assertJsonPath('data.article.banner_config.template', 'modern_split');
 
         $articleId = $genRes->json('data.article.id');
+        $body = (string) $genRes->json('data.article.content_body');
+        $this->assertStringNotContainsString('Deterministic studio analysis complete', $body);
+        $this->assertStringContainsString('## ', $body);
+        $this->assertGreaterThanOrEqual(450, (int) $genRes->json('data.article.word_count'));
+        $this->assertGreaterThanOrEqual(80, (int) $genRes->json('data.article.seo_score'));
         $this->assertNotEmpty($genRes->json('data.article.json_ld_schema'));
-        $this->assertGreaterThan(0, (int) $genRes->json('data.article.naturalness_score'));
+        $this->assertGreaterThan(85, (int) $genRes->json('data.article.naturalness_score'));
+        $this->assertEquals('healthcare', $genRes->json('data.article.banner_config.graphic_theme'));
 
         // Save custom rendered banner image & run AI Assist (humanize + inject links)
         $fakePngDataUri = 'data:image/png;base64,' . base64_encode(str_repeat('PNGDATA1234567890', 10));

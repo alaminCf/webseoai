@@ -104,7 +104,14 @@ export function PublishBlogModal({
             <div className="min-w-0">
               <div className="text-xs font-bold text-white truncate">{article.title}</div>
               <div className="text-[11px] text-zinc-400 mt-0.5">
-                {article.word_count} words • SEO Score {article.seo_score ?? article.quality_score}/100 • Naturalness {article.naturalness_score ?? 90}/100
+                {article.word_count} words • SEO Score {article.seo_score ?? article.quality_score}/100 • Naturalness {article.naturalness_score ?? 95}/100
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {['SEO Title & Slug', 'Meta Description', '1200×630 Banner + Alt', 'Article + FAQ Schema', 'Internal Links'].map((item) => (
+                  <span key={item} className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                    ✓ {item}
+                  </span>
+                ))}
               </div>
             </div>
           </div>

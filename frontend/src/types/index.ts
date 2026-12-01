@@ -437,6 +437,7 @@ export interface ContentRevision {
 
 export interface ArticleBannerConfig {
   template: 'editorial_dark' | 'modern_split' | 'bold_magazine' | 'minimal_grid';
+  graphic_theme?: 'healthcare' | 'home_service' | 'seo_growth' | 'ecommerce' | 'finance' | 'tech_ai' | 'editorial';
   headline: string;
   subtitle?: string;
   badge_text?: string;

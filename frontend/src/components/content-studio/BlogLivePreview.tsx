@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Monitor,
   Smartphone,
@@ -13,8 +13,15 @@ import {
   Copy,
   Check,
   Tag,
+  CheckCircle2,
+  Share2,
+  List,
+  ChevronDown,
+  ChevronUp,
+  ArrowRight,
 } from 'lucide-react';
-import { ContentArticle, ContentBrandKit, Website } from '@/types';
+import { ArticleBannerConfig, ContentArticle, ContentBrandKit, Website } from '@/types';
+import { detectGraphicThemeFromTopic, generateBannerDataUrlOffscreen } from './bannerCanvasRenderer';
 
 interface BlogLivePreviewProps {
   website: Website;
@@ -30,10 +37,11 @@ interface ParsedBlock {
   type: 'h2' | 'h3' | 'p' | 'ul' | 'ol' | 'quote' | 'hr';
   text?: string;
   items?: string[];
+  id?: string;
 }
 
 function parseMarkdownBlocks(md: string): ParsedBlock[] {
-  const lines = md.split(/\r?\n/);
+  const lines = (md || '').split(/\r?\n/);
   const blocks: ParsedBlock[] = [];
   let ulItems: string[] = [];
   let olItems: string[] = [];
@@ -49,6 +57,7 @@ function parseMarkdownBlocks(md: string): ParsedBlock[] {
     }
   };
 
+  let h2Idx = 0;
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) {
@@ -61,7 +70,6 @@ function parseMarkdownBlocks(md: string): ParsedBlock[] {
       continue;
     }
     if (line.startsWith('# ') && !line.startsWith('## ')) {
-      // H1 is rendered as hero post title above
       flushLists();
       continue;
     }
@@ -72,7 +80,8 @@ function parseMarkdownBlocks(md: string): ParsedBlock[] {
     }
     if (line.startsWith('## ')) {
       flushLists();
-      blocks.push({ type: 'h2', text: line.slice(3).trim() });
+      h2Idx++;
+      blocks.push({ type: 'h2', text: line.slice(3).trim(), id: `sec-${h2Idx}` });
       continue;
     }
     if (line.startsWith('> ')) {
@@ -138,17 +147,78 @@ export function BlogLivePreview({
 }: BlogLivePreviewProps) {
   const [viewMode, setViewMode] = useState<'desktop' | 'mobile' | 'serp' | 'schema'>('desktop');
   const [copiedSchema, setCopiedSchema] = useState(false);
+  const [autoBannerUrl, setAutoBannerUrl] = useState<string>('');
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
 
   const blocks = useMemo(() => parseMarkdownBlocks(body), [body]);
+  const tocHeadings = useMemo(() => blocks.filter((b) => b.type === 'h2'), [blocks]);
   const wordCount = useMemo(() => body.trim().split(/\s+/).filter(Boolean).length, [body]);
-  const readMins = Math.max(1, Math.ceil(wordCount / 210));
+  const readMins = Math.max(1, Math.ceil(wordCount / 200));
 
   const brandName = brandKit?.brand_name || website.name;
   const logoUrl = article.banner_config?.logo_url || brandKit?.logo_url;
   const primaryColor = article.banner_config?.primary_color || brandKit?.primary_color || '#10b981';
+  const accentColor = article.banner_config?.accent_color || brandKit?.accent_color || '#3b82f6';
   const blogBase = brandKit?.blog_base_path || '/blog';
   const slug = article.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const fullPreviewUrl = `https://${website.domain}${blogBase}/${slug}`;
+
+  // Split main prose blocks vs FAQ Q&A pairs for realistic interactive FAQ accordion on live blog page!
+  const { mainBlocks, faqPairs } = useMemo(() => {
+    const faqStart = blocks.findIndex(
+      (b) => b.type === 'h2' && /frequently asked|faq/i.test(b.text || '')
+    );
+    if (faqStart === -1) {
+      return { mainBlocks: blocks, faqPairs: [] as Array<{ q: string; a: string }> };
+    }
+    const before = blocks.slice(0, faqStart);
+    const after = blocks.slice(faqStart + 1);
+    const pairs: Array<{ q: string; a: string }> = [];
+    for (let i = 0; i < after.length; i++) {
+      const cur = after[i];
+      if (cur.type === 'h3' && cur.text) {
+        const nextP = after[i + 1];
+        if (nextP && nextP.type === 'p' && nextP.text) {
+          pairs.push({ q: cur.text, a: nextP.text });
+          i++;
+        }
+      }
+    }
+    return { mainBlocks: before, faqPairs: pairs };
+  }, [blocks]);
+
+  // Auto-render crisp 1200x630 Topic-Graphic Banner live if user hasn't manually saved one yet
+  useEffect(() => {
+    if (article.banner_image_data) {
+      return;
+    }
+    let cancelled = false;
+    const cfg: ArticleBannerConfig = {
+      template: article.banner_config?.template || brandKit?.default_banner_template || 'editorial_dark',
+      graphic_theme:
+        article.banner_config?.graphic_theme ||
+        detectGraphicThemeFromTopic(`${article.target_keyword || ''} ${title}`),
+      headline: title || article.title,
+      subtitle: `Practical Guide • ${article.target_keyword || brandName}`,
+      badge_text: (article.category || 'SEO GUIDE').toUpperCase(),
+      reading_time: `${readMins} min read`,
+      brand_name: brandName,
+      domain: website.domain,
+      logo_url: logoUrl || null,
+      primary_color: primaryColor,
+      accent_color: accentColor,
+      background_color: brandKit?.background_color || '#09090b',
+      author_name: brandKit?.author_name || `${brandName} Editorial Team`,
+    };
+    generateBannerDataUrlOffscreen(cfg).then((url) => {
+      if (!cancelled && url) setAutoBannerUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [article.banner_image_data, article.banner_config, article.target_keyword, article.category, article.title, title, brandName, website.domain, logoUrl, primaryColor, accentColor, brandKit, readMins]);
+
+  const effectiveBanner = article.banner_image_data || autoBannerUrl;
 
   const copySchema = () => {
     if (!article.json_ld_schema) return;
@@ -161,12 +231,12 @@ export function BlogLivePreview({
     <div className="space-y-4">
       {/* Preview Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-zinc-900/70 border border-zinc-800 rounded-xl p-3">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {[
-            { id: 'desktop', label: 'Website Desktop', icon: Monitor },
+            { id: 'desktop', label: 'Website Blog Page (Desktop)', icon: Monitor },
             { id: 'mobile', label: 'Mobile View', icon: Smartphone },
-            { id: 'serp', label: 'Google SERP & OG', icon: Search },
-            { id: 'schema', label: 'JSON-LD Schema', icon: Code2 },
+            { id: 'serp', label: 'Google SERP & Social Card', icon: Search },
+            { id: 'schema', label: 'SEO JSON-LD Schema', icon: Code2 },
           ].map((tab) => {
             const Icon = tab.icon;
             return (
@@ -196,29 +266,32 @@ export function BlogLivePreview({
         </button>
       </div>
 
-      {/* Desktop / Mobile Live Website Blog Frame */}
+      {/* Desktop / Mobile Realistic Published Website Blog Page */}
       {(viewMode === 'desktop' || viewMode === 'mobile') && (
-        <div className={`mx-auto transition-all duration-300 ${viewMode === 'mobile' ? 'max-w-[390px]' : 'w-full'}`}>
-          <div className="rounded-2xl overflow-hidden border border-zinc-700/80 shadow-2xl bg-white text-slate-900">
-            {/* Simulated Browser Address Bar */}
+        <div className={`mx-auto transition-all duration-300 ${viewMode === 'mobile' ? 'max-w-[395px]' : 'w-full'}`}>
+          <div className="rounded-2xl overflow-hidden border border-zinc-700/80 shadow-2xl bg-slate-50 text-slate-900">
+            {/* Realistic Browser Chrome */}
             <div className="bg-zinc-900 px-4 py-2.5 flex items-center gap-3 border-b border-zinc-800">
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80" />
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
               </div>
-              <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-md px-3 py-1 text-[11px] text-zinc-400 font-mono truncate flex items-center gap-1.5">
+              <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-md px-3 py-1 text-[11px] text-zinc-300 font-mono truncate flex items-center gap-1.5">
                 <Globe className="w-3 h-3 text-emerald-400 shrink-0" />
                 {fullPreviewUrl}
               </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 hidden sm:inline">
+                LIVE BLOG PREVIEW
+              </span>
             </div>
 
-            {/* Simulated Client Website Header */}
-            <header className="border-b border-slate-200 px-6 py-4 flex items-center justify-between bg-white">
+            {/* Realistic Client Website Navbar */}
+            <header className="border-b border-slate-200 px-6 py-4 flex items-center justify-between bg-white sticky top-0 z-10">
               <div className="flex items-center gap-2.5">
                 {logoUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={logoUrl} alt={brandName} className="h-8 w-auto max-w-[130px] object-contain" />
+                  <img src={logoUrl} alt={brandName} className="h-8 w-auto max-w-[140px] object-contain" />
                 ) : (
                   <div
                     className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold text-sm"
@@ -227,160 +300,284 @@ export function BlogLivePreview({
                     {brandName.charAt(0).toUpperCase()}
                   </div>
                 )}
-                <span className="font-bold text-slate-900 text-sm tracking-tight">{brandName}</span>
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight">{brandName}</span>
               </div>
+
               {viewMode === 'desktop' && (
-                <nav className="flex items-center gap-5 text-xs font-medium text-slate-500">
-                  <span>Home</span>
-                  <span>Services</span>
-                  <span style={{ color: primaryColor }} className="font-semibold">Blog</span>
-                  <span>Contact</span>
-                </nav>
+                <div className="flex items-center gap-6">
+                  <nav className="flex items-center gap-5 text-xs font-medium text-slate-600">
+                    <span>Home</span>
+                    <span>Services</span>
+                    <span style={{ color: primaryColor }} className="font-bold border-b-2 pb-0.5" >Blog</span>
+                    <span>About</span>
+                    <span>Contact</span>
+                  </nav>
+                  <span
+                    className="px-3.5 py-1.5 rounded-full text-xs font-bold text-white shadow-sm"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    Get Started
+                  </span>
+                </div>
               )}
             </header>
 
-            {/* Simulated Live Blog Article Body */}
-            <article className={`${viewMode === 'mobile' ? 'px-5 py-6' : 'max-w-3xl mx-auto px-8 py-10'}`}>
-              {/* Breadcrumb */}
-              <div className="text-xs text-slate-500 mb-4 flex items-center gap-1.5 flex-wrap">
-                <span>Home</span>
-                <span>/</span>
-                <span>Blog</span>
-                <span>/</span>
-                <span style={{ color: primaryColor }} className="font-semibold">
-                  {article.category || 'Guides & Insights'}
+            {/* Full Blog Page Body */}
+            <div className={`${viewMode === 'mobile' ? 'px-4 py-6' : 'max-w-5xl mx-auto px-8 py-10'}`}>
+              {/* Breadcrumb + Category Pill */}
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
+                  <span>Home</span>
+                  <span>›</span>
+                  <span>Blog</span>
+                  <span>›</span>
+                  <span style={{ color: primaryColor }} className="font-semibold">
+                    {article.category || 'Guides & Insights'}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3" /> SEO Score {article.seo_score ?? 90}/100
                 </span>
               </div>
 
-              {/* Post Title (H1) */}
-              <h1 className={`${viewMode === 'mobile' ? 'text-2xl' : 'text-4xl'} font-extrabold text-slate-900 tracking-tight leading-tight`}>
+              {/* Hero H1 Title & Meta Byline */}
+              <h1 className={`${viewMode === 'mobile' ? 'text-2xl' : 'text-4xl'} font-extrabold text-slate-900 tracking-tight leading-tight max-w-4xl`}>
                 {title}
               </h1>
 
-              {/* Author + Date + Reading Time */}
-              <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-slate-500 border-b border-slate-200 pb-5">
-                <div className="flex items-center gap-2">
-                  <div
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-white font-bold text-[11px]"
-                    style={{ backgroundColor: primaryColor }}
-                  >
-                    {(brandKit?.author_name || brandName).charAt(0).toUpperCase()}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 pb-6">
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="flex items-center gap-2">
+                    <div
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-xs shadow-sm"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      {(brandKit?.author_name || brandName).charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <div className="font-bold text-slate-900">{brandKit?.author_name || `${brandName} Editorial Team`}</div>
+                      <div className="text-[11px] text-slate-400">Verified Editorial Author</div>
+                    </div>
                   </div>
-                  <span className="font-semibold text-slate-800">{brandKit?.author_name || `${brandName} Editorial Team`}</span>
+                  <span className="flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5" />
+                    {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" /> {readMins} min read • {wordCount} words
+                  </span>
                 </div>
-                <span className="flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5" />
-                  {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                </span>
-                <span className="flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5" /> {readMins} min read ({wordCount} words)
-                </span>
+                <div className="flex items-center gap-1.5 text-slate-400">
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span className="text-[11px]">Share Article</span>
+                </div>
               </div>
 
-              {/* Branded Featured Banner */}
-              <div className="my-6 rounded-2xl overflow-hidden border border-slate-200 shadow-md">
-                {article.banner_image_data ? (
+              {/* Topic-Graphic Branded Hero Banner (1200x630) */}
+              <div className="mb-8 rounded-2xl overflow-hidden border border-slate-200 shadow-lg bg-zinc-950">
+                {effectiveBanner ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={article.banner_image_data}
+                    src={effectiveBanner}
                     alt={title}
                     className="w-full h-auto block aspect-[1200/630] object-cover"
                   />
                 ) : (
-                  <div
-                    className="aspect-[1200/630] w-full flex flex-col justify-between p-8 text-white"
-                    style={{
-                      background: `linear-gradient(135deg, ${brandKit?.background_color || '#09090b'} 0%, ${primaryColor} 100%)`,
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      {logoUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={logoUrl} alt={brandName} className="h-7 w-auto object-contain bg-white/10 rounded px-2 py-1" />
-                      )}
-                      <span className="text-sm font-bold">{brandName}</span>
-                    </div>
-                    <div>
-                      <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/20 mb-2">
-                        {article.category || 'SEO GUIDE'}
-                      </span>
-                      <div className={`${viewMode === 'mobile' ? 'text-lg' : 'text-3xl'} font-extrabold leading-tight`}>
-                        {title}
-                      </div>
-                    </div>
-                    <div className="text-xs text-white/80 flex items-center justify-between">
-                      <span>{brandKit?.author_name || brandName} • {readMins} min read</span>
-                      <span>{website.domain}</span>
-                    </div>
+                  <div className="aspect-[1200/630] w-full flex items-center justify-center text-xs text-zinc-400">
+                    Rendering 1200×630 topic-graphic banner...
                   </div>
                 )}
               </div>
 
-              {/* Rendered Article Typography */}
-              <div className="space-y-4 text-slate-700 leading-relaxed text-[15px]">
-                {blocks.map((b, i) => {
-                  if (b.type === 'h2') {
-                    return (
-                      <h2 key={i} className="text-xl font-bold text-slate-900 pt-4 pb-1 border-b border-slate-100">
-                        {renderInlineMarkdown(b.text || '')}
-                      </h2>
-                    );
-                  }
-                  if (b.type === 'h3') {
-                    return (
-                      <h3 key={i} className="text-base font-bold text-slate-900 pt-2">
-                        {renderInlineMarkdown(b.text || '')}
-                      </h3>
-                    );
-                  }
-                  if (b.type === 'quote') {
-                    return (
-                      <blockquote
-                        key={i}
-                        className="border-l-4 pl-4 py-1 italic text-slate-600 bg-slate-50 rounded-r-lg"
-                        style={{ borderColor: primaryColor }}
-                      >
-                        {renderInlineMarkdown(b.text || '')}
-                      </blockquote>
-                    );
-                  }
-                  if (b.type === 'ul') {
-                    return (
-                      <ul key={i} className="list-disc pl-6 space-y-1.5">
-                        {(b.items || []).map((item, k) => (
-                          <li key={k}>{renderInlineMarkdown(item)}</li>
-                        ))}
-                      </ul>
-                    );
-                  }
-                  if (b.type === 'ol') {
-                    return (
-                      <ol key={i} className="list-decimal pl-6 space-y-1.5">
-                        {(b.items || []).map((item, k) => (
-                          <li key={k}>{renderInlineMarkdown(item)}</li>
-                        ))}
-                      </ol>
-                    );
-                  }
-                  if (b.type === 'hr') {
-                    return <hr key={i} className="border-slate-200 my-6" />;
-                  }
-                  return <p key={i}>{renderInlineMarkdown(b.text || '')}</p>;
-                })}
-              </div>
+              {/* 2-Column Published Blog Layout on Desktop */}
+              <div className={`grid gap-8 ${viewMode === 'desktop' ? 'grid-cols-12' : 'grid-cols-1'}`}>
+                {/* Main Blog Article Column */}
+                <article className={`${viewMode === 'desktop' ? 'col-span-8' : 'col-span-1'} bg-white rounded-2xl p-6 md:p-8 border border-slate-200/80 shadow-sm space-y-5`}>
+                  <div className="space-y-4 text-slate-700 leading-[1.8] text-[15.5px]">
+                    {mainBlocks.map((b, i) => {
+                      if (b.type === 'h2') {
+                        return (
+                          <h2 key={i} id={b.id} className="text-xl font-extrabold text-slate-900 pt-4 pb-1.5 border-b border-slate-100">
+                            {renderInlineMarkdown(b.text || '')}
+                          </h2>
+                        );
+                      }
+                      if (b.type === 'h3') {
+                        return (
+                          <h3 key={i} className="text-base font-bold text-slate-900 pt-2">
+                            {renderInlineMarkdown(b.text || '')}
+                          </h3>
+                        );
+                      }
+                      if (b.type === 'quote') {
+                        return (
+                          <blockquote
+                            key={i}
+                            className="border-l-4 pl-4 py-2 italic text-slate-700 bg-slate-50 rounded-r-xl"
+                            style={{ borderColor: primaryColor }}
+                          >
+                            {renderInlineMarkdown(b.text || '')}
+                          </blockquote>
+                        );
+                      }
+                      if (b.type === 'ul') {
+                        return (
+                          <ul key={i} className="space-y-2.5 my-3 bg-slate-50/80 p-4 rounded-xl border border-slate-100">
+                            {(b.items || []).map((item, k) => (
+                              <li key={k} className="flex items-start gap-2.5">
+                                <CheckCircle2
+                                  className="w-4 h-4 shrink-0 mt-1"
+                                  style={{ color: primaryColor }}
+                                />
+                                <span>{renderInlineMarkdown(item)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        );
+                      }
+                      if (b.type === 'ol') {
+                        return (
+                          <ol key={i} className="list-decimal pl-6 space-y-2 my-3">
+                            {(b.items || []).map((item, k) => (
+                              <li key={k}>{renderInlineMarkdown(item)}</li>
+                            ))}
+                          </ol>
+                        );
+                      }
+                      if (b.type === 'hr') {
+                        return <hr key={i} className="border-slate-200 my-6" />;
+                      }
+                      return (
+                        <p key={i} className={i === 0 ? 'text-[16.5px] text-slate-800 font-normal leading-[1.85]' : ''}>
+                          {renderInlineMarkdown(b.text || '')}
+                        </p>
+                      );
+                    })}
+                  </div>
 
-              {/* Tags Footer */}
-              {article.tags && article.tags.length > 0 && (
-                <div className="mt-8 pt-5 border-t border-slate-200 flex items-center gap-2 flex-wrap">
-                  <Tag className="w-3.5 h-3.5 text-slate-400" />
-                  {article.tags.map((t, i) => (
-                    <span key={i} className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full font-medium">
-                      #{t}
+                  {/* Interactive FAQ Accordion (renders Schema-backed FAQs!) */}
+                  {faqPairs.length > 0 && (
+                    <div className="pt-6 border-t border-slate-200 space-y-3">
+                      <h2 className="text-xl font-extrabold text-slate-900">Frequently Asked Questions</h2>
+                      <div className="space-y-2.5">
+                        {faqPairs.map((item, idx) => {
+                          const isOpen = openFaqIdx === idx;
+                          return (
+                            <div key={idx} className="rounded-xl border border-slate-200 overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                                className="w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 bg-slate-50/70 hover:bg-slate-50 font-semibold text-sm text-slate-900"
+                              >
+                                <span>{item.q}</span>
+                                {isOpen ? (
+                                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                                )}
+                              </button>
+                              {isOpen && (
+                                <div className="px-4 py-3.5 text-sm text-slate-600 leading-relaxed bg-white border-t border-slate-100">
+                                  {renderInlineMarkdown(item.a)}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Brand Conversion CTA Box inside Blog Post */}
+                  <div
+                    className="rounded-2xl p-6 text-white flex flex-wrap items-center justify-between gap-4 mt-6"
+                    style={{
+                      background: `linear-gradient(135deg, #0f172a 0%, ${primaryColor} 100%)`,
+                    }}
+                  >
+                    <div className="space-y-1 max-w-md">
+                      <div className="text-xs font-bold uppercase tracking-wider text-white/80">{brandName}</div>
+                      <div className="text-lg font-extrabold leading-snug">
+                        Need trusted help with {article.target_keyword || 'your next step'}?
+                      </div>
+                      <p className="text-xs text-white/85">
+                        Speak directly with the {brandName} team for personalized guidance and transparent options.
+                      </p>
+                    </div>
+                    <span className="px-4 py-2.5 rounded-xl bg-white text-slate-900 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-md">
+                      Contact {brandName} <ArrowRight className="w-3.5 h-3.5" />
                     </span>
-                  ))}
-                </div>
-              )}
-            </article>
+                  </div>
+
+                  {/* Tags Footer */}
+                  {article.tags && article.tags.length > 0 && (
+                    <div className="pt-5 border-t border-slate-200 flex items-center gap-2 flex-wrap">
+                      <Tag className="w-3.5 h-3.5 text-slate-400" />
+                      {article.tags.map((t, i) => (
+                        <span key={i} className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full font-medium">
+                          #{t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </article>
+
+                {/* Right Editorial Sidebar (Desktop) */}
+                {viewMode === 'desktop' && (
+                  <aside className="col-span-4 space-y-5">
+                    {/* Table of Contents */}
+                    {tocHeadings.length > 0 && (
+                      <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-3">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                          <List className="w-3.5 h-3.5" style={{ color: primaryColor }} /> In This Guide
+                        </div>
+                        <ul className="space-y-2 text-xs text-slate-600">
+                          {tocHeadings.map((h, i) => (
+                            <li key={i} className="flex items-start gap-2">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
+                                style={{ backgroundColor: primaryColor }}
+                              />
+                              <span className="hover:text-slate-900 font-medium">{h.text}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Brand Trust Card */}
+                    <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm space-y-3">
+                      <div className="flex items-center gap-2.5">
+                        {logoUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={logoUrl} alt={brandName} className="h-7 w-auto object-contain" />
+                        ) : (
+                          <div
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold text-xs"
+                            style={{ backgroundColor: primaryColor }}
+                          >
+                            {brandName.charAt(0)}
+                          </div>
+                        )}
+                        <div>
+                          <div className="text-xs font-extrabold text-slate-900">{brandName}</div>
+                          <div className="text-[11px] text-slate-500">{website.domain}</div>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        Published directly via Web SEO AI with verified on-page SEO metadata, branded 1200×630 cover graphic, and BlogPosting + FAQPage JSON-LD schema.
+                      </p>
+                    </div>
+                  </aside>
+                )}
+              </div>
+            </div>
+
+            {/* Simulated Client Website Footer */}
+            <footer className="bg-slate-900 text-slate-400 px-8 py-6 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-white">{brandName}</div>
+              <div>© {new Date().getFullYear()} {brandName} ({website.domain}). All rights reserved.</div>
+            </footer>
           </div>
         </div>
       )}
@@ -390,7 +587,7 @@ export function BlogLivePreview({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="bg-white text-slate-900 rounded-2xl p-6 border border-zinc-800 space-y-3">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Google Organic Search Preview
+              Google Organic Search Result Preview
             </div>
             <div className="flex items-center gap-2.5">
               {logoUrl ? (
@@ -410,7 +607,7 @@ export function BlogLivePreview({
               {title.slice(0, 62)}{title.length > 62 ? '...' : ''}
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              {(metaDescription || 'Add a compelling 140–160 character meta description to maximize Google CTR.').slice(0, 162)}
+              {(metaDescription || 'Add a compelling 135–158 character meta description to maximize Google CTR.').slice(0, 162)}
             </p>
           </div>
 
@@ -419,12 +616,12 @@ export function BlogLivePreview({
               Social Share Card (Facebook / LinkedIn / X)
             </div>
             <div className="rounded-xl overflow-hidden border border-zinc-700 bg-zinc-950">
-              {article.banner_image_data ? (
+              {effectiveBanner ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={article.banner_image_data} alt={title} className="w-full aspect-[1200/630] object-cover" />
+                <img src={effectiveBanner} alt={title} className="w-full aspect-[1200/630] object-cover" />
               ) : (
                 <div className="aspect-[1200/630] bg-zinc-900 flex items-center justify-center text-xs text-zinc-500">
-                  Save your Branded Banner in &quot;Banner Studio&quot; to preview the OG image here
+                  Rendering cover image...
                 </div>
               )}
               <div className="p-3.5 border-t border-zinc-800">
@@ -443,7 +640,7 @@ export function BlogLivePreview({
           <div className="flex items-center justify-between">
             <div>
               <h4 className="text-xs font-bold text-white">Auto-Generated BlogPosting + FAQPage JSON-LD Schema</h4>
-              <p className="text-[11px] text-zinc-400">Automatically embedded when publishing live to boost Google Rich Results eligibility.</p>
+              <p className="text-[11px] text-zinc-400">Automatically embedded on publish to boost Google Rich Results eligibility.</p>
             </div>
             <button
               type="button"

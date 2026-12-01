@@ -60,7 +60,7 @@ class ContentKeywordResearchService
                 'competitor_context' => !empty($gap->competitor_reference_urls)
                     ? count($gap->competitor_reference_urls) . ' competitor page(s) cover this topic'
                     : ($gap->rationale ?: 'Competitor topic gap identified'),
-                'recommended_word_count' => 1500,
+                'recommended_word_count' => 650,
                 'already_in_studio' => isset($existingBriefKeywords[$norm]),
                 'metadata' => [
                     'gap_id' => $gap->id,
@@ -105,7 +105,7 @@ class ContentKeywordResearchService
                 'competitor_context' => !empty($rivals)
                     ? 'Ranked by ' . implode(', ', array_slice($rivals, 0, 3))
                     : 'Competitor keyword gap (' . $ck->gap_type . ')',
-                'recommended_word_count' => ($ck->keyword_difficulty ?? 30) >= 50 ? 1800 : 1400,
+                'recommended_word_count' => ($ck->keyword_difficulty ?? 30) >= 50 ? 700 : 600,
                 'already_in_studio' => isset($existingBriefKeywords[$norm]),
                 'metadata' => [
                     'competitor_keyword_id' => $ck->id,
@@ -144,7 +144,7 @@ class ContentKeywordResearchService
                 'keyword_difficulty' => $ki->keyword_difficulty !== null ? (int) round((float) $ki->keyword_difficulty) : null,
                 'opportunity_score' => round((float) ($ki->opportunity_score ?? 65), 1),
                 'competitor_context' => $ki->opportunity_reason ?: ($ki->current_position ? "Currently pos #{$ki->current_position}" : 'Researched SEO keyword opportunity'),
-                'recommended_word_count' => $ki->is_long_tail ? 1300 : 1600,
+                'recommended_word_count' => $ki->is_long_tail ? 550 : 650,
                 'already_in_studio' => isset($existingBriefKeywords[$norm]),
                 'metadata' => [
                     'ki_keyword_id' => $ki->id,
@@ -194,7 +194,7 @@ class ContentKeywordResearchService
                 'keyword_difficulty' => null,
                 'opportunity_score' => min(95, round(55 + min(30, $impr / 20) + ($pos <= 15 ? 10 : 0), 1)),
                 'competitor_context' => "{$impr} GSC impressions • Pos #{$pos} • {$ctr}% CTR",
-                'recommended_word_count' => 1500,
+                'recommended_word_count' => 650,
                 'already_in_studio' => isset($existingBriefKeywords[$norm]),
                 'metadata' => [
                     'gsc_impressions' => $impr,
@@ -227,7 +227,7 @@ class ContentKeywordResearchService
         Website $website,
         string $keyword,
         ?string $searchIntent = null,
-        int $targetWordCount = 1400,
+        int $targetWordCount = 600,
         ?int $userId = null,
         string $sourceType = 'competitor_keyword',
         ?array $sourceMetadata = null,

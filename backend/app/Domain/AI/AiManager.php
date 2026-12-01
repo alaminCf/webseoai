@@ -8,6 +8,7 @@ use App\Domain\AI\Drivers\GeminiDriver;
 use App\Domain\AI\Drivers\OpenAiDriver;
 use App\Models\AiUsageLog;
 use App\Models\Organization;
+use App\Models\PlatformApiKey;
 use App\Models\Website;
 use RuntimeException;
 use Throwable;
@@ -108,14 +109,51 @@ class AiManager
         }
     }
 
+    public function isDeterministicFallback(): bool
+    {
+        return $this->driver instanceof DeterministicStudioDriver;
+    }
+
     protected function resolveDriver(string $name): AiProviderInterface
     {
-        return match (strtolower($name)) {
-            'gemini' => new GeminiDriver(),
-            'openai' => new OpenAiDriver(),
-            'deterministic_studio', 'mock' => new DeterministicStudioDriver(),
-            default => new DeterministicStudioDriver(),
-        };
+        $lower = strtolower($name);
+        if ($lower === 'gemini') {
+            return new GeminiDriver();
+        }
+        if ($lower === 'openai') {
+            return new OpenAiDriver();
+        }
+
+        // Auto-detect configured live LLM keys in Admin Panel (`platform_api_keys`) or .env (outside unit tests)
+        if (!app()->runningUnitTests()) {
+            try {
+                $geminiKey = PlatformApiKey::where('provider', 'gemini')
+                    ->where('status', PlatformApiKey::STATUS_ACTIVE)
+                    ->orderBy('priority')
+                    ->first();
+                if ($geminiKey && $geminiKey->getDecryptedKey() !== '') {
+                    return new GeminiDriver($geminiKey->getDecryptedKey());
+                }
+                if (!empty(config('ai.gemini.api_key'))) {
+                    return new GeminiDriver((string) config('ai.gemini.api_key'));
+                }
+
+                $openaiKey = PlatformApiKey::where('provider', 'openai')
+                    ->where('status', PlatformApiKey::STATUS_ACTIVE)
+                    ->orderBy('priority')
+                    ->first();
+                if ($openaiKey && $openaiKey->getDecryptedKey() !== '') {
+                    return new OpenAiDriver($openaiKey->getDecryptedKey());
+                }
+                if (!empty(config('ai.openai.api_key'))) {
+                    return new OpenAiDriver((string) config('ai.openai.api_key'));
+                }
+            } catch (Throwable) {
+                // Fall back gracefully
+            }
+        }
+
+        return new DeterministicStudioDriver();
     }
 
     protected function logUsage(

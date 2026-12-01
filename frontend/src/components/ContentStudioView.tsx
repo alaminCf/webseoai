@@ -51,6 +51,7 @@ import { useToast } from '@/context/ToastContext';
 import { BlogBannerDesigner } from './content-studio/BlogBannerDesigner';
 import { BlogLivePreview } from './content-studio/BlogLivePreview';
 import { PublishBlogModal } from './content-studio/PublishBlogModal';
+import { detectGraphicThemeFromTopic, generateBannerDataUrlOffscreen } from './content-studio/bannerCanvasRenderer';
 
 interface ContentStudioViewProps {
   website: Website | null;
@@ -95,7 +96,7 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
   const [searchOpp, setSearchOpp] = useState('');
   const [customKeyword, setCustomKeyword] = useState('');
   const [customIntent, setCustomIntent] = useState<'informational' | 'commercial' | 'transactional' | 'navigational'>('informational');
-  const [customWordCount, setCustomWordCount] = useState(1500);
+  const [customWordCount, setCustomWordCount] = useState(600);
   const [generatingKeywordId, setGeneratingKeywordId] = useState<string | null>(null);
 
   // Brand Kit Modal
@@ -107,7 +108,7 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
   const [isBriefModalOpen, setIsBriefModalOpen] = useState(false);
   const [briefTopic, setBriefTopic] = useState('');
   const [briefIntent, setBriefIntent] = useState<'informational' | 'commercial' | 'transactional' | 'navigational'>('informational');
-  const [briefWordCount, setBriefWordCount] = useState(1400);
+  const [briefWordCount, setBriefWordCount] = useState(600);
   const [isGeneratingBrief, setIsGeneratingBrief] = useState(false);
   const [activeBrief, setActiveBrief] = useState<ContentBrief | null>(null);
 
@@ -245,9 +246,36 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
       );
 
       if (res.success && res.data?.article) {
-        toast.success('Natural SEO blog post + branded banner config + JSON-LD schema generated!');
+        let createdArticle = res.data.article;
+        // Automatically render & save 1200x630 Topic-Graphic Branded Banner PNG right away!
+        const bannerCfg: ArticleBannerConfig = createdArticle.banner_config || {
+          template: brandKit?.default_banner_template || 'editorial_dark',
+          graphic_theme: detectGraphicThemeFromTopic(`${createdArticle.target_keyword || ''} ${createdArticle.title}`),
+          headline: createdArticle.title,
+          subtitle: `Practical Guide • ${createdArticle.target_keyword || website.name}`,
+          badge_text: (createdArticle.category || 'SEO GUIDE').toUpperCase(),
+          reading_time: `${Math.max(1, Math.ceil((createdArticle.word_count || 600) / 200))} min read`,
+          brand_name: brandKit?.brand_name || website.name,
+          domain: website.domain,
+          logo_url: brandKit?.logo_url || null,
+          primary_color: brandKit?.primary_color || '#10b981',
+          accent_color: brandKit?.accent_color || '#3b82f6',
+          background_color: brandKit?.background_color || '#09090b',
+          author_name: brandKit?.author_name || `${website.name} Editorial Team`,
+        };
+        const bannerPng = await generateBannerDataUrlOffscreen(bannerCfg);
+        if (bannerPng) {
+          const bRes = await api.post<ContentArticle>(`/content/articles/${createdArticle.id}/banner`, {
+            banner_config: bannerCfg,
+            banner_image_data: bannerPng,
+          });
+          if (bRes.success && bRes.data) {
+            createdArticle = { ...createdArticle, banner_config: bRes.data.banner_config, banner_image_data: bRes.data.banner_image_data };
+          }
+        }
+        toast.success('Natural SEO blog post + 1200×630 topic-graphic banner + JSON-LD schema generated!');
         setCustomKeyword('');
-        openArticleInWorkbench(res.data.article, 'editor');
+        openArticleInWorkbench(createdArticle, 'editor');
         loadData();
       } else {
         toast.error(res.error?.message || 'Could not generate blog post.');
@@ -478,6 +506,32 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
   }) => {
     if (!activeArticle) return { success: false, error: 'No active article.' };
     try {
+      // Auto-capture & persist 1200x630 topic-graphic banner right before publish if missing
+      if (payload.upload_banner && !activeArticle.banner_image_data) {
+        const cfg: ArticleBannerConfig = activeArticle.banner_config || {
+          template: brandKit?.default_banner_template || 'editorial_dark',
+          graphic_theme: detectGraphicThemeFromTopic(`${editKeyword || activeArticle.target_keyword || ''} ${editTitle}`),
+          headline: editTitle || activeArticle.title,
+          subtitle: `Practical Guide • ${editKeyword || activeArticle.target_keyword || website.name}`,
+          badge_text: (editCategory || 'SEO GUIDE').toUpperCase(),
+          reading_time: `${Math.max(1, Math.ceil((activeArticle.word_count || 600) / 200))} min read`,
+          brand_name: brandKit?.brand_name || website.name,
+          domain: website.domain,
+          logo_url: brandKit?.logo_url || null,
+          primary_color: brandKit?.primary_color || '#10b981',
+          accent_color: brandKit?.accent_color || '#3b82f6',
+          background_color: brandKit?.background_color || '#09090b',
+          author_name: brandKit?.author_name || `${website.name} Editorial Team`,
+        };
+        const autoPng = await generateBannerDataUrlOffscreen(cfg);
+        if (autoPng) {
+          await api.post<ContentArticle>(`/content/articles/${activeArticle.id}/banner`, {
+            banner_config: cfg,
+            banner_image_data: autoPng,
+          });
+        }
+      }
+
       const res = await api.post<any>(`/content/articles/${activeArticle.id}/publish`, payload);
       if (res.success && res.data) {
         if (res.data.article) {
@@ -738,10 +792,10 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
                   onChange={(e) => setCustomWordCount(Number(e.target.value))}
                   className="w-full px-3 py-2.5 text-xs rounded-xl bg-zinc-900 border border-zinc-800 text-white focus:border-emerald-500 focus:outline-none"
                 >
-                  <option value={1000}>~1,000 words</option>
-                  <option value={1500}>~1,500 words</option>
-                  <option value={2000}>~2,000 words</option>
-                  <option value={2500}>~2,500 words</option>
+                  <option value={600}>500–700 words (Standard)</option>
+                  <option value={950}>800–1,000 words</option>
+                  <option value={1400}>1,200–1,500 words</option>
+                  <option value={2000}>1,800–2,200 words</option>
                 </select>
               </div>
               <div className="md:col-span-3 flex items-end">

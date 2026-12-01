@@ -20,10 +20,13 @@ class GeminiDriver implements AiProviderInterface
         'total_tokens' => 0,
     ];
 
-    public function __construct(?string $apiKey = null, ?string $model = null, int $timeout = 30)
+    public function __construct(?string $apiKey = null, ?string $model = null, int $timeout = 45)
     {
         $this->apiKey = $apiKey ?? (string) config('ai.gemini.api_key', env('GEMINI_API_KEY', ''));
-        $this->model = $model ?? (string) config('ai.gemini.model', 'gemini-3.8-flash');
+        $this->model = $model ?? (string) config('ai.gemini.model', 'gemini-2.5-flash');
+        if ($this->model === 'gemini-3.8-flash' || trim($this->model) === '') {
+            $this->model = 'gemini-2.5-flash';
+        }
         $this->baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
         $this->timeout = $timeout;
     }
