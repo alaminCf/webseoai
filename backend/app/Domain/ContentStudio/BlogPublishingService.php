@@ -8,7 +8,6 @@ use App\Models\CrawledPage;
 use App\Models\Website;
 use App\Models\WebsiteIntegration;
 use GuzzleHttp\Cookie\CookieJar;
-use GuzzleHttp\Cookie\SetCookie;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -649,14 +648,13 @@ class BlogPublishingService
             if (!$getLogin->successful()) {
                 return ['success' => false, 'error' => "Could not open Admin Login page ({$loginUrl}) — HTTP {$getLogin->status()}."];
             }
-            $this->mirrorCookiesAcrossWwwVariants($cookieJar);
 
+            $loginEffectiveUrl = $this->resolveEffectiveUrl($getLogin, $loginUrl);
             $loginHtml = $getLogin->body();
-            $csrfToken = $this->extractCsrfToken($loginHtml, $cookieJar);
-            $loginAction = $this->extractFormAction($loginHtml, $loginUrl, 'login') ?: $loginUrl;
-            if ($blogPostUrl !== '') {
-                $loginAction = $this->alignWwwHost($loginAction, $blogPostUrl);
-            }
+            $csrfToken = $this->extractHtmlCsrfToken($loginHtml);
+            $xsrfCookie = $this->extractXsrfCookie($cookieJar, $loginEffectiveUrl);
+            $loginAction = $this->extractFormAction($loginHtml, $loginEffectiveUrl, 'login') ?: $loginEffectiveUrl;
+            $loginAction = $this->alignWwwHost($loginAction, $loginEffectiveUrl);
             $loginOrigin = $this->extractOrigin($loginAction);
 
             $loginPayload = [
@@ -673,12 +671,12 @@ class BlogPublishingService
                 ->asForm()
                 ->withHeaders(array_filter([
                     'Origin' => $loginOrigin ?: null,
-                    'Referer' => $loginUrl,
-                    'X-CSRF-TOKEN' => $csrfToken ?: null,
+                    'Referer' => $loginEffectiveUrl,
+                    'X-CSRF-TOKEN' => $csrfToken !== '' ? $csrfToken : null,
+                    'X-XSRF-TOKEN' => ($csrfToken === '' && $xsrfCookie !== '') ? $xsrfCookie : null,
                 ]))
                 ->post($loginAction, $loginPayload);
 
-            $this->mirrorCookiesAcrossWwwVariants($cookieJar);
             $postLoginHtml = $postLogin->body();
             $postLoginBody = strtolower($postLoginHtml);
             $postLoginFinalUrl = $this->resolveEffectiveUrl($postLogin, $loginAction);
@@ -701,25 +699,25 @@ class BlogPublishingService
                 ];
             }
 
-            // Step 2: Resolve Admin Blog Create / Store Endpoint & harvest fresh post-login CSRF + dynamic form schema
-            $candidateStoreUrl = $blogPostUrl;
-            $freshCsrf = $this->extractCsrfToken($postLoginHtml, $cookieJar) ?: $csrfToken;
+            // Step 2: Keep ALL post-login requests on the exact authenticated host so Laravel session + CSRF stay 100% intact!
+            $candidateStoreUrl = $blogPostUrl !== '' ? $this->alignWwwHost($blogPostUrl, $postLoginFinalUrl) : '';
+            $freshCsrf = $this->extractHtmlCsrfToken($postLoginHtml);
             $formHtml = '';
-            $formPageUrl = $loginAction;
+            $formPageUrl = $postLoginFinalUrl;
 
             if ($candidateStoreUrl === '') {
                 // Auto-discover common Laravel/Admin blog routes
-                $baseOrigin = $this->extractOrigin($loginUrl) ?: $siteUrl;
+                $baseOrigin = $this->extractOrigin($postLoginFinalUrl) ?: $siteUrl;
                 foreach (["{$baseOrigin}/admin/blogs/create", "{$baseOrigin}/admin/blog/create", "{$baseOrigin}/admin/posts/create", "{$baseOrigin}/admin/blogs"] as $probe) {
                     $pRes = $sessionClient()->get($probe);
-                    $this->mirrorCookiesAcrossWwwVariants($cookieJar);
                     $pFinal = $this->resolveEffectiveUrl($pRes, $probe);
                     if ($pRes->successful() && !$this->isLoginPageHtml($pRes->body(), $pFinal)) {
                         $formHtml = $pRes->body();
                         $formPageUrl = $pFinal;
-                        $discoveredAction = $this->extractFormAction($formHtml, $probe, 'blog');
-                        $candidateStoreUrl = $discoveredAction ?: preg_replace('#/create/?$#i', '', $probe);
-                        $freshCsrf = $this->extractCsrfToken($formHtml, $cookieJar) ?: $freshCsrf;
+                        $discoveredAction = $this->extractFormAction($formHtml, $pFinal, 'blog');
+                        $candidateStoreUrl = $discoveredAction ?: preg_replace('#/create/?$#i', '', $pFinal);
+                        $candidateStoreUrl = $this->alignWwwHost($candidateStoreUrl, $pFinal);
+                        $freshCsrf = $this->extractHtmlCsrfToken($formHtml) ?: $freshCsrf;
                         break;
                     }
                 }
@@ -729,12 +727,10 @@ class BlogPublishingService
                     ? $candidateStoreUrl
                     : rtrim($candidateStoreUrl, '/') . '/create';
                 $formPage = $sessionClient()->get($csrfFetchUrl);
-                $this->mirrorCookiesAcrossWwwVariants($cookieJar);
                 $formFinalUrl = $this->resolveEffectiveUrl($formPage, $csrfFetchUrl);
 
                 if (!$formPage->successful()) {
                     $formPage = $sessionClient()->get($candidateStoreUrl);
-                    $this->mirrorCookiesAcrossWwwVariants($cookieJar);
                     $formFinalUrl = $this->resolveEffectiveUrl($formPage, $candidateStoreUrl);
                 }
 
@@ -747,11 +743,12 @@ class BlogPublishingService
                     }
                     $formHtml = $formPage->body();
                     $formPageUrl = $formFinalUrl;
-                    $freshCsrf = $this->extractCsrfToken($formHtml, $cookieJar) ?: $freshCsrf;
+                    $freshCsrf = $this->extractHtmlCsrfToken($formHtml) ?: $freshCsrf;
                     if (str_ends_with(rtrim($candidateStoreUrl, '/'), '/create')) {
-                        $formAction = $this->extractFormAction($formHtml, $candidateStoreUrl, 'blog');
+                        $formAction = $this->extractFormAction($formHtml, $formFinalUrl, 'blog');
                         $candidateStoreUrl = $formAction ?: preg_replace('#/create/?$#i', '', $candidateStoreUrl);
                     }
+                    $candidateStoreUrl = $this->alignWwwHost($candidateStoreUrl, $formFinalUrl);
                 }
             }
 
@@ -767,6 +764,8 @@ class BlogPublishingService
             if ($formHtml !== '') {
                 $fields = $this->adaptFieldsToAdminForm($fields, $formHtml, $publishStatus, (string) ($article->category ?? ''));
             }
+
+            $storeXsrfCookie = $this->extractXsrfCookie($cookieJar, $candidateStoreUrl);
             if ($freshCsrf !== '') {
                 $fields['_token'] = $freshCsrf;
             }
@@ -775,16 +774,22 @@ class BlogPublishingService
             $pubReq = $sessionClient()->withHeaders(array_filter([
                 'Origin' => $storeOrigin ?: null,
                 'Referer' => $formPageUrl ?: $candidateStoreUrl,
-                'X-CSRF-TOKEN' => $freshCsrf ?: null,
+                'X-CSRF-TOKEN' => $freshCsrf !== '' ? $freshCsrf : null,
+                'X-XSRF-TOKEN' => ($freshCsrf === '' && $storeXsrfCookie !== '') ? $storeXsrfCookie : null,
                 'Accept' => 'application/json, text/html, */*',
             ]));
 
             if ($decodedBanner !== null) {
                 $fileName = "{$slug}-banner.{$decodedBanner['ext']}";
-                $fileInputs = array_unique(array_merge(
-                    ['image', 'featured_image', 'banner', 'cover_image', 'thumbnail'],
-                    $formHtml !== '' ? $this->extractFileInputNames($formHtml) : []
-                ));
+                $detectedFileInputs = $formHtml !== '' ? $this->extractFileInputNames($formHtml) : [];
+                // Keep multipart payload lean (under PHP 2M/8M post_max_size): attach ONLY detected form file inputs,
+                // or fallback to the two standard names ('image', 'featured_image') when no form HTML was found.
+                $fileInputs = !empty($detectedFileInputs)
+                    ? $detectedFileInputs
+                    : ['image', 'featured_image'];
+                if ($formHtml !== '' && !str_contains(strtolower($formHtml), 'banner_image_data')) {
+                    unset($fields['banner_image_data']);
+                }
                 foreach ($fileInputs as $inputName) {
                     $pubReq = $pubReq->attach($inputName, $decodedBanner['binary'], $fileName);
                 }
@@ -881,7 +886,11 @@ class BlogPublishingService
         ];
     }
 
-    private function extractCsrfToken(string $html, CookieJar $cookieJar): string
+    /**
+     * Extract ONLY plain (unencrypted) CSRF tokens from HTML form inputs or meta tags.
+     * Never returns the encrypted Laravel XSRF-TOKEN cookie (which belongs strictly in X-XSRF-TOKEN).
+     */
+    private function extractHtmlCsrfToken(string $html): string
     {
         if (preg_match('/<input[^>]+name=["\']_token["\'][^>]+value=["\']([^"\']+)["\']/i', $html, $m)
             || preg_match('/<input[^>]+value=["\']([^"\']+)["\'][^>]+name=["\']_token["\']/i', $html, $m)) {
@@ -894,12 +903,28 @@ class BlogPublishingService
         if (preg_match('/<input[^>]+name=["\']csrfmiddlewaretoken["\'][^>]+value=["\']([^"\']+)["\']/i', $html, $m)) {
             return trim($m[1]);
         }
-        foreach ($cookieJar->toArray() as $c) {
-            if (strtoupper((string) ($c['Name'] ?? '')) === 'XSRF-TOKEN' && !empty($c['Value'])) {
-                return urldecode((string) $c['Value']);
-            }
-        }
         return '';
+    }
+
+    /**
+     * Extract the URL-decoded XSRF-TOKEN cookie matching the exact target host for X-XSRF-TOKEN header.
+     */
+    private function extractXsrfCookie(CookieJar $cookieJar, string $targetUrl): string
+    {
+        $targetHost = strtolower((string) (parse_url($targetUrl, PHP_URL_HOST) ?? ''));
+        $fallback = '';
+        foreach ($cookieJar->toArray() as $c) {
+            if (strtoupper((string) ($c['Name'] ?? '')) !== 'XSRF-TOKEN' || empty($c['Value'])) {
+                continue;
+            }
+            $val = urldecode((string) $c['Value']);
+            $cookieDomain = ltrim(strtolower((string) ($c['Domain'] ?? '')), '.');
+            if ($targetHost !== '' && ($cookieDomain === $targetHost || str_ends_with($targetHost, '.' . $cookieDomain))) {
+                return $val;
+            }
+            $fallback = $val;
+        }
+        return $fallback;
     }
 
     private function extractFormAction(string $html, string $currentUrl, string $hint): ?string
@@ -968,28 +993,6 @@ class BlogPublishingService
         $scheme = $p['scheme'] ?? 'https';
         $port = isset($p['port']) ? ':' . $p['port'] : '';
         return "{$scheme}://{$p['host']}{$port}";
-    }
-
-    /**
-     * Duplicate host-only session/CSRF cookies across `domain.com` and `www.domain.com`
-     * so mid-flow redirects between www and apex never lose authentication.
-     */
-    private function mirrorCookiesAcrossWwwVariants(CookieJar $cookieJar): void
-    {
-        $existing = $cookieJar->toArray();
-        foreach ($existing as $cookieData) {
-            $domain = ltrim((string) ($cookieData['Domain'] ?? ''), '.');
-            if ($domain === '' || !str_contains($domain, '.')) {
-                continue;
-            }
-            $altDomain = str_starts_with(strtolower($domain), 'www.')
-                ? substr($domain, 4)
-                : 'www.' . $domain;
-
-            $clone = $cookieData;
-            $clone['Domain'] = $altDomain;
-            $cookieJar->setCookie(new SetCookie($clone));
-        }
     }
 
     private function resolveEffectiveUrl($response, string $fallback): string
