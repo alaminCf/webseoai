@@ -206,9 +206,11 @@ export function OverviewView({
   if (!website) {
     return (
       <div className="bg-zinc-950/70 border border-zinc-800 rounded-2xl p-12 text-center max-w-2xl mx-auto my-12">
-        <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mx-auto mb-4">
-          <Globe className="w-8 h-8" />
-        </div>
+        <img
+          src="/brand/webseoai-icon.png"
+          alt="Web SEO AI"
+          className="w-16 h-16 object-contain mx-auto mb-4 drop-shadow-[0_0_16px_rgba(34,211,238,0.28)]"
+        />
         <h2 className="text-xl font-bold text-zinc-100 mb-2">Welcome to Web SEO AI</h2>
         <p className="text-sm text-zinc-400 mb-6">
           Connect your website to run an instant technical SEO audit, discover high-impact keyword opportunities, and generate safe AI fixes.

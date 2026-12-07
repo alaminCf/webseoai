@@ -13,9 +13,11 @@ export default function PrivacyPolicyPage() {
       <div className="max-w-3xl mx-auto space-y-8">
         <div className="flex items-center justify-between border-b border-zinc-800 pb-6">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-950/80 border border-emerald-500/40 text-emerald-400 flex items-center justify-center">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
+            <img
+              src="/brand/webseoai-icon.png"
+              alt="Web SEO AI"
+              className="w-11 h-11 object-contain shrink-0"
+            />
             <div>
               <h1 className="text-2xl font-bold text-zinc-100">Privacy Policy</h1>
               <p className="text-xs text-zinc-400">Web SEO AI — Technical SEO &amp; Search Console Analytics Platform</p>
@@ -34,7 +36,7 @@ export default function PrivacyPolicyPage() {
           <p className="text-xs text-zinc-400">Effective Date: November 2026</p>
           <p>
             Web SEO AI (&quot;we&quot;, &quot;our&quot;, or &quot;the Platform&quot;), operated at{' '}
-            <span className="font-mono text-emerald-400">https://webseoai.vercel.app</span>, respects your privacy and
+            <span className="font-mono text-emerald-400">https://webseoai.techboloy.com</span>, respects your privacy and
             is committed to protecting your workspace, website, and Google Search Console data.
           </p>
         </section>

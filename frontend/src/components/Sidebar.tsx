@@ -93,21 +93,19 @@ export function Sidebar({
         }`}
       >
         {/* Brand Header */}
-        <div className="h-16 flex items-center justify-between px-6 border-b border-zinc-800/80">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-bold">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-sm font-bold tracking-tight text-zinc-100 flex items-center gap-1.5">
-                Web SEO AI
-                <span className="text-[10px] font-semibold tracking-wider uppercase px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
-                  v2.0
-                </span>
-              </div>
-              <div className="text-[11px] text-zinc-400">Autonomous SEO Platform</div>
+        <div className="h-[72px] flex items-center justify-between gap-2 px-4 border-b border-zinc-800/80">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="bg-[#040712] border border-zinc-800/80 rounded-xl px-2.5 py-1.5 shadow-sm">
+              <img
+                src="/brand/webseoai-logo.png"
+                alt="Web SEO AI — AI-Powered SEO Automation Platform"
+                className="h-9 w-auto object-contain block"
+              />
             </div>
           </div>
+          <span className="shrink-0 text-[10px] font-semibold tracking-wider uppercase px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+            v2.0
+          </span>
         </div>
 
         {/* Organization Switcher Dropdown */}

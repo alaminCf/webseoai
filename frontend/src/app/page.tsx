@@ -137,8 +137,13 @@ export default function DashboardPage() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center text-zinc-400 gap-3">
-        <div className="w-8 h-8 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center text-zinc-400 gap-4">
+        <img
+          src="/brand/webseoai-icon.png"
+          alt="Web SEO AI"
+          className="w-16 h-16 object-contain drop-shadow-[0_0_20px_rgba(34,211,238,0.35)]"
+        />
+        <div className="w-6 h-6 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
         <div className="text-xs font-mono tracking-wider uppercase text-zinc-500">
           Loading Web SEO AI Workspace...
         </div>
@@ -214,9 +219,16 @@ export default function DashboardPage() {
             <button
               onClick={() => setSidebarOpen(true)}
               className="p-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 rounded-lg lg:hidden transition"
+              aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
+
+            <img
+              src="/brand/webseoai-icon.png"
+              alt="Web SEO AI"
+              className="w-7 h-7 object-contain lg:hidden shrink-0"
+            />
 
             {/* Breadcrumb Workspace */}
             <div className="flex items-center gap-2 text-xs">

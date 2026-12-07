@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
-  Sparkles,
   Lock,
   Mail,
   ArrowRight,
@@ -113,12 +112,14 @@ export function AuthView() {
       <div className="w-full max-w-md">
         {/* Brand Banner */}
         <div className="text-center mb-7">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-950/80 border border-emerald-500/40 text-emerald-400 mb-3 shadow-lg shadow-emerald-950/40">
-            <Sparkles className="w-6 h-6" />
+          <div className="inline-flex items-center justify-center rounded-2xl bg-[#040712] border border-zinc-800/90 px-5 py-3 mb-3 shadow-2xl shadow-cyan-950/30">
+            <img
+              src="/brand/webseoai-logo.png"
+              alt="Web SEO AI — AI-Powered SEO Automation Platform"
+              className="h-16 sm:h-[72px] w-auto object-contain block"
+            />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-100">
-            Web SEO AI
-          </h1>
+          <h1 className="sr-only">Web SEO AI</h1>
           <p className="text-xs text-zinc-400 mt-1">
             Autonomous SEO Intelligence, Live Rank Tracking &amp; Reporting Platform
           </p>

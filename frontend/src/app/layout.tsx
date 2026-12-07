@@ -3,8 +3,24 @@ import './globals.css';
 import { Providers } from './providers';
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://webseoai.techboloy.com'),
   title: 'Web SEO AI — Enterprise AI-Powered SEO Automation Platform',
   description: 'Multi-tenant SEO platform for Techboloy agency and client operations. Automated auditing, AI content generation, and approval workflows.',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/icon.png', sizes: '192x192', type: 'image/png' },
+    ],
+    shortcut: ['/favicon.ico'],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
+  openGraph: {
+    title: 'Web SEO AI — Enterprise AI-Powered SEO Automation Platform',
+    description: 'AI-powered SEO auditing, rank tracking, and autonomous blog publishing platform.',
+    images: [{ url: '/brand/webseoai-logo.png', width: 840, height: 280, alt: 'Web SEO AI Logo' }],
+  },
 };
 
 const themeInitScript = `
