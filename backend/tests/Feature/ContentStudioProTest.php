@@ -199,7 +199,7 @@ class ContentStudioProTest extends TestCase
         $this->assertGreaterThanOrEqual(80, (int) $genRes->json('data.article.seo_score'));
         $this->assertNotEmpty($genRes->json('data.article.json_ld_schema'));
         $this->assertGreaterThan(85, (int) $genRes->json('data.article.naturalness_score'));
-        $this->assertEquals('healthcare', $genRes->json('data.article.banner_config.graphic_theme'));
+        $this->assertEquals('elderly_care', $genRes->json('data.article.banner_config.graphic_theme'));
 
         // Save custom rendered banner image & run AI Assist (humanize + inject links)
         $fakePngDataUri = 'data:image/png;base64,' . base64_encode(str_repeat('PNGDATA1234567890', 10));
@@ -535,5 +535,48 @@ class ContentStudioProTest extends TestCase
 
         $pubRes->assertStatus(422);
         $this->assertStringContainsString('The provided credentials do not match our records.', (string) $pubRes->json('error.message'));
+    }
+
+    public function test_original_logo_discovery_and_topic_specific_banner_artwork_endpoints(): void
+    {
+        $fakePngBytes = "\x89PNG\r\n\x1a\n" . str_repeat('LOGOPNGDATA', 20);
+        Http::fake([
+            'https://carematebd.com' => Http::response(
+                '<html><head></head><body><header><img src="/images/logo.png" class="brand-logo-img" alt="CareMate BD"></header></body></html>',
+                200
+            ),
+            'https://carematebd.com/images/logo.png' => Http::response($fakePngBytes, 200, ['Content-Type' => 'image/png']),
+        ]);
+
+        $logoRes = $this->actingAs($this->owner)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/websites/{$this->website->id}/content/refresh-brand-logo");
+
+        $logoRes->assertStatus(200)
+            ->assertJsonPath('data.logo_url', 'https://carematebd.com/images/logo.png');
+        $this->assertStringStartsWith('data:image/png;base64,', (string) $logoRes->json('data.logo_data_uri'));
+
+        // Verify different blog topics receive distinct graphic_theme & color palettes
+        $elderRes = $this->actingAs($this->owner)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/websites/{$this->website->id}/content/generate-banner-artwork", [
+                'title' => 'Best Elderly Caregiver Service in Dhaka',
+                'keyword' => 'elderly caregiver dhaka',
+                'category' => 'Elderly Care',
+            ]);
+        $elderRes->assertStatus(200)
+            ->assertJsonPath('data.graphic_theme', 'elderly_care')
+            ->assertJsonPath('data.palette.primary', '#0d9488');
+
+        $babyRes = $this->actingAs($this->owner)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/websites/{$this->website->id}/content/generate-banner-artwork", [
+                'title' => 'How Working Parents Choose a Safe Trained Nanny',
+                'keyword' => 'baby nanny dhaka',
+                'category' => 'Child Care',
+            ]);
+        $babyRes->assertStatus(200)
+            ->assertJsonPath('data.graphic_theme', 'baby_nanny')
+            ->assertJsonPath('data.palette.primary', '#f43f5e');
     }
 }

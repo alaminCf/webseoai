@@ -605,23 +605,19 @@ SYS;
         }
 
         if ($action === 'inject_links') {
-            $pages = CrawledPage::where('website_id', $this->website->id)
-                ->where('status_code', 200)
-                ->whereNotNull('page_title')
-                ->orderByDesc('id')
-                ->limit(8)
-                ->get(['url', 'page_title']);
+            $candidates = $this->selectRelevantInternalLinks(
+                (string) ($article->target_keyword . ' ' . $article->title),
+                6
+            );
 
             $added = [];
-            foreach ($pages as $p) {
-                $url = trim((string) $p->url);
+            foreach ($candidates as $cand) {
+                $url = $cand['url'];
+                $anchor = $cand['label'];
                 if ($url === '' || str_contains($body, $url)) {
                     continue;
                 }
-                $anchor = trim(preg_split('/[\|\-–—]/', (string) $p->page_title)[0] ?? (string) $p->page_title);
-                if ($anchor !== '' && mb_strlen($anchor) <= 75) {
-                    $added[] = "- [{$anchor}]({$url})";
-                }
+                $added[] = "- [{$anchor}]({$url})";
                 if (count($added) >= 3) {
                     break;
                 }
@@ -812,7 +808,11 @@ SYS;
         array $brandKit
     ): array {
         $readingMins = max(1, (int) ceil($wordCount / 200));
-        $graphicTheme = $this->detectGraphicTheme($keyword . ' ' . $title . ' ' . ($this->profile?->business_description ?? ''));
+        $graphicTheme = $this->detectGraphicTheme($keyword . ' ' . $title . ' ' . $category);
+        if ($graphicTheme === 'editorial' && !empty($this->profile?->business_description)) {
+            $graphicTheme = $this->detectGraphicTheme((string) $this->profile->business_description);
+        }
+        $palette = (new BannerArtworkService())->resolveTopicPalette($graphicTheme);
 
         return [
             'template' => $brandKit['default_banner_template'] ?? 'editorial_dark',
@@ -822,11 +822,13 @@ SYS;
             'badge_text' => strtoupper(mb_substr($category ?: 'SEO GUIDE', 0, 28)),
             'reading_time' => "{$readingMins} min read",
             'brand_name' => $brandKit['brand_name'] ?: $this->website->name,
-            'domain' => $this->website->domain,
+            'domain' => preg_replace('/^www\./i', '', (string) $this->website->domain) ?: $this->website->domain,
             'logo_url' => $brandKit['logo_url'] ?? null,
-            'primary_color' => $brandKit['primary_color'] ?? '#10b981',
-            'accent_color' => $brandKit['accent_color'] ?? '#3b82f6',
-            'background_color' => $brandKit['background_color'] ?? '#09090b',
+            'logo_data_uri' => $brandKit['logo_data_uri'] ?? null,
+            'ai_artwork_url' => null,
+            'primary_color' => $palette['primary'] ?? ($brandKit['primary_color'] ?? '#10b981'),
+            'accent_color' => $palette['accent'] ?? ($brandKit['accent_color'] ?? '#3b82f6'),
+            'background_color' => $palette['background'] ?? ($brandKit['background_color'] ?? '#09090b'),
             'author_name' => $brandKit['author_name'] ?? ($this->website->name . ' Editorial Team'),
         ];
     }
@@ -1022,24 +1024,15 @@ SYS;
         $kwTitle = ucwords($kwLower);
         $brand = $this->website->name;
         $siteUrl = rtrim((string) ($this->website->target_url ?: "https://{$this->website->domain}"), '/');
-        $niche = $this->detectGraphicTheme($kwLower . ' ' . ($this->profile?->business_description ?? '') . ' ' . $brand);
+        $rawTheme = $this->detectGraphicTheme($kwLower . ' ' . ($this->profile?->business_description ?? '') . ' ' . $brand);
+        $niche = in_array($rawTheme, ['elderly_care', 'baby_nanny', 'home_nursing', 'medical_transport', 'physiotherapy', 'healthcare'], true)
+            ? 'healthcare'
+            : $rawTheme;
         $loc = $this->extractLocation($kwLower);
         $locPhrase = $loc ? " in {$loc}" : '';
 
-        // Pull 2-3 real crawled site pages for natural contextual internal links
-        $crawledLinks = CrawledPage::where('website_id', $this->website->id)
-            ->where('status_code', 200)
-            ->whereNotNull('page_title')
-            ->orderByDesc('id')
-            ->limit(6)
-            ->get(['url', 'page_title'])
-            ->map(function ($p) {
-                $label = trim(preg_split('/[\|\-–—]/', (string) $p->page_title)[0] ?? (string) $p->page_title);
-                return ['url' => (string) $p->url, 'label' => $label ?: 'our services'];
-            })
-            ->filter(fn ($x) => $x['url'] !== '' && mb_strlen($x['label']) <= 65)
-            ->values()
-            ->all();
+        // Pull 2-3 topic-relevant crawled site pages for natural contextual internal links
+        $crawledLinks = $this->selectRelevantInternalLinks($kwLower . ' ' . $brief->suggested_title, 4);
 
         $primaryLinkMd = !empty($crawledLinks[0])
             ? "[{$crawledLinks[0]['label']}]({$crawledLinks[0]['url']})"
@@ -1145,10 +1138,8 @@ SYS;
             }
         }
 
-        // Append crisp natural closing CTA
-        $sections[] = "---";
-        $sections[] = '';
-        $sections[] = "*Ready to take the next step? Visit [{$brand}]({$siteUrl}) today to speak with our specialists about **{$kwLower}**.*";
+        // Append crisp natural closing CTA (no raw --- or *italic* that minimal parsers print literally)
+        $sections[] = "Ready to take the next step? Visit [{$brand}]({$siteUrl}) today to speak with our specialists and get a clear, tailored plan.";
 
         return implode("\n", $sections);
     }
@@ -1292,25 +1283,134 @@ SYS;
     public function detectGraphicTheme(string $text): string
     {
         $lower = strtolower($text);
-        if (preg_match('/caregiver|nursing|nurse|medical|health|elder|senior|patient|physio|hospital|clinic|doctor|therapy|caremate/', $lower)) {
+        if (preg_match('/baby|nanny|child|newborn|infant|pediatric|babysit|maternity|mother/', $lower)) {
+            return 'baby_nanny';
+        }
+        if (preg_match('/ambulance|medical transport|hospital escort|patient transfer|clinic transfer|escort/', $lower)) {
+            return 'medical_transport';
+        }
+        if (preg_match('/physio|rehab|mobility|stroke recovery|exercise therapy|occupational therapy/', $lower)) {
+            return 'physiotherapy';
+        }
+        if (preg_match('/home nurs|post-?surgery|post-?op|icu|injection|catheter|wound care|clinical nurse|nursing care/', $lower)) {
+            return 'home_nursing';
+        }
+        if (preg_match('/elder|senior|aging parent|dementia|alzheimer|old age|geriatric|caregiver/', $lower)) {
+            return 'elderly_care';
+        }
+        if (preg_match('/nurse|medical|health|patient|hospital|clinic|doctor|therapy|caremate/', $lower)) {
             return 'healthcare';
+        }
+        if (preg_match('/cost|price|pricing|rate|rates|fee|budget|salary|afford/', $lower)) {
+            return 'pricing_guide';
         }
         if (preg_match('/handyman|plumb|repair|clean|electric|ac |hvac|carpenter|paint|renovat|roof|moving|home service/', $lower)) {
             return 'home_service';
         }
-        if (preg_match('/seo|keyword|google|traffic|ranking|marketing|backlink|content|blog|analytics|agency/', $lower)) {
+        if (preg_match('/real estate|property|apartment|flat|rent|mortgage|housing|interior/', $lower)) {
+            return 'real_estate';
+        }
+        if (preg_match('/seo|keyword|google|traffic|ranking|marketing|backlink|content|analytics|agency/', $lower)) {
             return 'seo_growth';
         }
         if (preg_match('/shop|store|buy|product|ecommerce|fashion|delivery|clothing|gadget/', $lower)) {
             return 'ecommerce';
         }
-        if (preg_match('/cost|price|pricing|budget|loan|finance|tax|salary|invest|accounting/', $lower)) {
+        if (preg_match('/loan|finance|tax|invest|accounting|bank|insurance/', $lower)) {
             return 'finance';
         }
-        if (preg_match('/ai |software|saas|app|code|cloud|developer|tech|automation|web/', $lower)) {
+        if (preg_match('/\bai\b|software|saas|app|code|cloud|developer|tech|automation/', $lower)) {
             return 'tech_ai';
         }
         return 'editorial';
+    }
+
+    /**
+     * Rank crawled 200-OK website pages by topic-keyword relevance for contextual internal linking.
+     * Avoids auth/admin/locale/cart URLs and avoids repeating identical anchor text or query-spam URLs.
+     */
+    private function selectRelevantInternalLinks(string $topic, int $limit = 4): array
+    {
+        $pages = CrawledPage::where('website_id', $this->website->id)
+            ->where('status_code', 200)
+            ->whereNotNull('page_title')
+            ->orderByDesc('id')
+            ->limit(80)
+            ->get(['url', 'page_title']);
+
+        if ($pages->isEmpty()) {
+            return [];
+        }
+
+        $tokens = array_values(array_filter(
+            preg_split('/[^a-z0-9]+/i', strtolower($topic), -1, PREG_SPLIT_NO_EMPTY) ?: [],
+            fn ($t) => strlen($t) >= 3 && !in_array($t, self::STOPWORDS, true)
+        ));
+
+        $scored = [];
+        foreach ($pages as $p) {
+            $url = trim((string) $p->url);
+            if ($url === '' || preg_match('#/(login|register|signup|admin|logout|locale|password|cart|checkout|api)/?#i', $url)) {
+                continue;
+            }
+            $path = strtolower((string) (parse_url($url, PHP_URL_PATH) ?? '/'));
+            $query = strtolower((string) (parse_url($url, PHP_URL_QUERY) ?? ''));
+            $rawTitle = trim((string) $p->page_title);
+            $label = trim(preg_split('/[\|\-–—]/', $rawTitle)[0] ?? $rawTitle);
+            if ($label === '' || mb_strlen($label) > 65) {
+                continue;
+            }
+
+            $haystack = strtolower($path . ' ' . $query . ' ' . $rawTitle);
+            $score = 10;
+
+            foreach ($tokens as $tok) {
+                if (str_contains($path, $tok)) {
+                    $score += 24;
+                } elseif (str_contains($haystack, $tok)) {
+                    $score += 14;
+                }
+            }
+
+            // Prefer clean canonical service/core pages over filtered query strings
+            if ($query === '') {
+                $score += 12;
+            } else {
+                $score -= 10;
+            }
+            if ($path === '/' || $path === '') {
+                $score -= 6;
+            } elseif (preg_match('#^/(services|caregivers|about|how-it-works|pricing|solutions|products)#i', $path)) {
+                $score += 8;
+            }
+
+            $scored[] = [
+                'url' => $url,
+                'label' => $label,
+                'score' => $score,
+            ];
+        }
+
+        usort($scored, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        $selected = [];
+        $seenLabels = [];
+        $seenUrls = [];
+        foreach ($scored as $item) {
+            $normLabel = strtolower($item['label']);
+            $normUrl = rtrim(strtolower($item['url']), '/');
+            if (isset($seenLabels[$normLabel]) || isset($seenUrls[$normUrl])) {
+                continue;
+            }
+            $seenLabels[$normLabel] = true;
+            $seenUrls[$normUrl] = true;
+            $selected[] = ['url' => $item['url'], 'label' => $item['label']];
+            if (count($selected) >= $limit) {
+                break;
+            }
+        }
+
+        return $selected;
     }
 
     private function extractLocation(string $text): ?string
@@ -1461,18 +1561,12 @@ SYS;
     private function weaveRealInternalLinkIfMissing(string $body, ContentBrief $brief): string
     {
         $siteUrl = rtrim((string) ($this->website->target_url ?: "https://{$this->website->domain}"), '/');
-        $firstPage = CrawledPage::where('website_id', $this->website->id)
-            ->where('status_code', 200)
-            ->whereNotNull('page_title')
-            ->orderByDesc('id')
-            ->first(['url', 'page_title']);
+        $relevant = $this->selectRelevantInternalLinks((string) ($brief->target_keyword . ' ' . $brief->suggested_title), 1);
 
-        $targetUrl = $firstPage?->url ?: $siteUrl;
-        $anchor = $firstPage?->page_title
-            ? trim(preg_split('/[\|\-–—]/', (string) $firstPage->page_title)[0] ?? (string) $firstPage->page_title)
-            : $this->website->name;
+        $targetUrl = $relevant[0]['url'] ?? $siteUrl;
+        $anchor = $relevant[0]['label'] ?? $this->website->name;
 
-        return rtrim($body) . "\n\n---\n\n*Need help getting started? Explore [{$anchor}]({$targetUrl}) on {$this->website->name}.*\n";
+        return rtrim($body) . "\n\nNeed help getting started? Explore [{$anchor}]({$targetUrl}) on **{$this->website->name}**.\n";
     }
 
     private function stripObviousAiCliches(string $text): string
@@ -1500,8 +1594,15 @@ SYS;
     {
         $niche = $this->detectGraphicTheme($brief->target_keyword . ' ' . $brief->suggested_title);
         return match ($niche) {
+            'elderly_care' => 'Elderly Care',
+            'baby_nanny' => 'Child Care',
+            'home_nursing' => 'Home Nursing',
+            'medical_transport' => 'Medical Transport',
+            'physiotherapy' => 'Physiotherapy & Rehab',
             'healthcare' => 'Care & Wellness',
+            'pricing_guide' => 'Cost & Planning',
             'home_service' => 'Home Service Guides',
+            'real_estate' => 'Real Estate Guides',
             'seo_growth' => 'SEO & Growth',
             'ecommerce' => 'Buying Guides',
             'finance' => 'Cost & Planning',

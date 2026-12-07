@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\ContentStudio\BannerArtworkService;
 use App\Domain\ContentStudio\BlogPublishingService;
 use App\Domain\ContentStudio\ContentKeywordResearchService;
 use App\Domain\ContentStudio\ContentStrategist;
@@ -24,7 +25,8 @@ class ContentStudioController extends Controller
 
     public function __construct(
         private ContentKeywordResearchService $keywordResearchService,
-        private BlogPublishingService $publishingService
+        private BlogPublishingService $publishingService,
+        private BannerArtworkService $bannerArtworkService
     ) {
     }
 
@@ -632,6 +634,57 @@ class ContentStudioController extends Controller
 
         $kit = $this->publishingService->updateBrandKit($website, $validated);
         return $this->success($kit);
+    }
+
+    /**
+     * Force auto-discovery of the website's real original header/JSON-LD logo & return CORS-free base64 data URI.
+     */
+    public function refreshBrandLogo(Request $request, int $websiteId): JsonResponse
+    {
+        /** @var Organization $org */
+        $org = $request->attributes->get('organization');
+        $website = Website::where('organization_id', $org->id)->where('id', $websiteId)->first();
+        if (!$website) {
+            return $this->error('Website not found.', 'WEBSITE_NOT_FOUND', null, 404);
+        }
+
+        BlogPublishingService::discoverAndProxyWebsiteLogo($website, true);
+        return $this->success(BlogPublishingService::resolveBrandKit($website->fresh(), false));
+    }
+
+    /**
+     * Generate bespoke AI topic artwork (Gemini Image API) + topic-matched palette/scene for a blog banner.
+     */
+    public function generateBannerArtwork(Request $request, int $websiteId): JsonResponse
+    {
+        /** @var Organization $org */
+        $org = $request->attributes->get('organization');
+        /** @var OrganizationMember $membership */
+        $membership = $request->attributes->get('membership');
+
+        if (!$membership->hasMinimumRole(OrganizationMember::ROLE_EDITOR)) {
+            return $this->error('Insufficient permissions to generate banner artwork.', 'INSUFFICIENT_PERMISSIONS', null, 403);
+        }
+
+        $website = Website::where('organization_id', $org->id)->where('id', $websiteId)->first();
+        if (!$website) {
+            return $this->error('Website not found.', 'WEBSITE_NOT_FOUND', null, 404);
+        }
+
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:255'],
+            'keyword' => ['nullable', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $artwork = $this->bannerArtworkService->generateTopicArtwork(
+            $website,
+            $validated['title'],
+            (string) ($validated['keyword'] ?? ''),
+            (string) ($validated['category'] ?? '')
+        );
+
+        return $this->success($artwork);
     }
 
     /**

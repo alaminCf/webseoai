@@ -247,21 +247,47 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
 
       if (res.success && res.data?.article) {
         let createdArticle = res.data.article;
-        // Automatically render & save 1200x630 Topic-Graphic Branded Banner PNG right away!
-        const bannerCfg: ArticleBannerConfig = createdArticle.banner_config || {
-          template: brandKit?.default_banner_template || 'editorial_dark',
-          graphic_theme: detectGraphicThemeFromTopic(`${createdArticle.target_keyword || ''} ${createdArticle.title}`),
-          headline: createdArticle.title,
-          subtitle: `Practical Guide • ${createdArticle.target_keyword || website.name}`,
-          badge_text: (createdArticle.category || 'SEO GUIDE').toUpperCase(),
-          reading_time: `${Math.max(1, Math.ceil((createdArticle.word_count || 600) / 200))} min read`,
-          brand_name: brandKit?.brand_name || website.name,
-          domain: website.domain,
-          logo_url: brandKit?.logo_url || null,
-          primary_color: brandKit?.primary_color || '#10b981',
-          accent_color: brandKit?.accent_color || '#3b82f6',
-          background_color: brandKit?.background_color || '#09090b',
-          author_name: brandKit?.author_name || `${website.name} Editorial Team`,
+        // Generate bespoke topic-specific AI banner artwork (Gemini Image API + topic palette fallback)
+        // and composite with the website's CORS-free original logo!
+        let aiArtworkUri: string | null = null;
+        let aiTheme = createdArticle.banner_config?.graphic_theme || detectGraphicThemeFromTopic(`${createdArticle.target_keyword || ''} ${createdArticle.title} ${createdArticle.category || ''}`);
+        let aiPalette: { primary?: string; accent?: string; background?: string } = {};
+        try {
+          const artRes = await api.post<{
+            artwork_data_uri: string | null;
+            graphic_theme?: ArticleBannerConfig['graphic_theme'];
+            palette?: { primary: string; accent: string; background: string };
+          }>(`/websites/${website.id}/content/generate-banner-artwork`, {
+            title: createdArticle.title,
+            keyword: createdArticle.target_keyword || payload.keyword,
+            category: createdArticle.category || '',
+          });
+          if (artRes.success && artRes.data) {
+            aiArtworkUri = artRes.data.artwork_data_uri || null;
+            if (artRes.data.graphic_theme) aiTheme = artRes.data.graphic_theme;
+            if (artRes.data.palette) aiPalette = artRes.data.palette;
+          }
+        } catch {
+          // Graceful fallback to bespoke 14-theme topic vector scene
+        }
+
+        const baseCfg = createdArticle.banner_config;
+        const bannerCfg: ArticleBannerConfig = {
+          template: baseCfg?.template || brandKit?.default_banner_template || 'editorial_dark',
+          graphic_theme: aiTheme,
+          headline: baseCfg?.headline || createdArticle.title,
+          subtitle: baseCfg?.subtitle || `Practical Guide • ${createdArticle.target_keyword || website.name}`,
+          badge_text: baseCfg?.badge_text || (createdArticle.category || 'SEO GUIDE').toUpperCase(),
+          reading_time: baseCfg?.reading_time || `${Math.max(1, Math.ceil((createdArticle.word_count || 600) / 200))} min read`,
+          brand_name: baseCfg?.brand_name || brandKit?.brand_name || website.name,
+          domain: (baseCfg?.domain || website.domain).replace(/^www\./i, ''),
+          logo_url: baseCfg?.logo_url ?? brandKit?.logo_url ?? null,
+          logo_data_uri: baseCfg?.logo_data_uri ?? brandKit?.logo_data_uri ?? null,
+          ai_artwork_url: aiArtworkUri,
+          primary_color: aiPalette.primary || baseCfg?.primary_color || brandKit?.primary_color || '#10b981',
+          accent_color: aiPalette.accent || baseCfg?.accent_color || brandKit?.accent_color || '#3b82f6',
+          background_color: aiPalette.background || baseCfg?.background_color || brandKit?.background_color || '#09090b',
+          author_name: baseCfg?.author_name || brandKit?.author_name || `${website.name} Editorial Team`,
         };
         const bannerPng = await generateBannerDataUrlOffscreen(bannerCfg);
         if (bannerPng) {
@@ -273,7 +299,7 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
             createdArticle = { ...createdArticle, banner_config: bRes.data.banner_config, banner_image_data: bRes.data.banner_image_data };
           }
         }
-        toast.success('Natural SEO blog post + 1200×630 topic-graphic banner + JSON-LD schema generated!');
+        toast.success('Natural SEO blog post + custom topic-designed banner + original logo generated!');
         setCustomKeyword('');
         openArticleInWorkbench(createdArticle, 'editor');
         loadData();
@@ -508,20 +534,23 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
     try {
       // Auto-capture & persist 1200x630 topic-graphic banner right before publish if missing
       if (payload.upload_banner && !activeArticle.banner_image_data) {
-        const cfg: ArticleBannerConfig = activeArticle.banner_config || {
-          template: brandKit?.default_banner_template || 'editorial_dark',
-          graphic_theme: detectGraphicThemeFromTopic(`${editKeyword || activeArticle.target_keyword || ''} ${editTitle}`),
-          headline: editTitle || activeArticle.title,
-          subtitle: `Practical Guide • ${editKeyword || activeArticle.target_keyword || website.name}`,
-          badge_text: (editCategory || 'SEO GUIDE').toUpperCase(),
-          reading_time: `${Math.max(1, Math.ceil((activeArticle.word_count || 600) / 200))} min read`,
-          brand_name: brandKit?.brand_name || website.name,
-          domain: website.domain,
-          logo_url: brandKit?.logo_url || null,
-          primary_color: brandKit?.primary_color || '#10b981',
-          accent_color: brandKit?.accent_color || '#3b82f6',
-          background_color: brandKit?.background_color || '#09090b',
-          author_name: brandKit?.author_name || `${website.name} Editorial Team`,
+        const baseCfg = activeArticle.banner_config;
+        const cfg: ArticleBannerConfig = {
+          template: baseCfg?.template || brandKit?.default_banner_template || 'editorial_dark',
+          graphic_theme: baseCfg?.graphic_theme || detectGraphicThemeFromTopic(`${editKeyword || activeArticle.target_keyword || ''} ${editTitle}`),
+          headline: baseCfg?.headline || editTitle || activeArticle.title,
+          subtitle: baseCfg?.subtitle || `Practical Guide • ${editKeyword || activeArticle.target_keyword || website.name}`,
+          badge_text: baseCfg?.badge_text || (editCategory || 'SEO GUIDE').toUpperCase(),
+          reading_time: baseCfg?.reading_time || `${Math.max(1, Math.ceil((activeArticle.word_count || 600) / 200))} min read`,
+          brand_name: baseCfg?.brand_name || brandKit?.brand_name || website.name,
+          domain: (baseCfg?.domain || website.domain).replace(/^www\./i, ''),
+          logo_url: baseCfg?.logo_url ?? brandKit?.logo_url ?? null,
+          logo_data_uri: baseCfg?.logo_data_uri ?? brandKit?.logo_data_uri ?? null,
+          ai_artwork_url: baseCfg?.ai_artwork_url ?? null,
+          primary_color: baseCfg?.primary_color || brandKit?.primary_color || '#10b981',
+          accent_color: baseCfg?.accent_color || brandKit?.accent_color || '#3b82f6',
+          background_color: baseCfg?.background_color || brandKit?.background_color || '#09090b',
+          author_name: baseCfg?.author_name || brandKit?.author_name || `${website.name} Editorial Team`,
         };
         const autoPng = await generateBannerDataUrlOffscreen(cfg);
         if (autoPng) {
@@ -1399,23 +1428,37 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
                   <div className="bg-zinc-950 border border-zinc-800/90 rounded-2xl p-5">
                     <BlogBannerDesigner
                       key={activeArticle.id}
+                      websiteId={website.id}
+                      targetKeyword={editKeyword || activeArticle.target_keyword || ''}
+                      category={editCategory || activeArticle.category || ''}
                       initialConfig={
-                        activeArticle.banner_config || {
-                          template: brandKit?.default_banner_template || 'editorial_dark',
-                          headline: editTitle || activeArticle.title,
-                          subtitle: `Practical Guide • ${editKeyword || activeArticle.target_keyword || website.name}`,
-                          badge_text: (editCategory || 'SEO GUIDE').toUpperCase(),
-                          reading_time: `${Math.max(1, Math.ceil(editBody.split(/\s+/).length / 210))} min read`,
-                          brand_name: brandKit?.brand_name || website.name,
-                          domain: website.domain,
-                          logo_url: brandKit?.logo_url || null,
-                          primary_color: brandKit?.primary_color || '#10b981',
-                          accent_color: brandKit?.accent_color || '#3b82f6',
-                          background_color: brandKit?.background_color || '#09090b',
-                          author_name: brandKit?.author_name || `${website.name} Editorial Team`,
-                        }
+                        activeArticle.banner_config
+                          ? {
+                              ...activeArticle.banner_config,
+                              logo_url: activeArticle.banner_config.logo_url ?? brandKit?.logo_url ?? null,
+                              logo_data_uri: activeArticle.banner_config.logo_data_uri ?? brandKit?.logo_data_uri ?? null,
+                            }
+                          : {
+                              template: brandKit?.default_banner_template || 'editorial_dark',
+                              headline: editTitle || activeArticle.title,
+                              subtitle: `Practical Guide • ${editKeyword || activeArticle.target_keyword || website.name}`,
+                              badge_text: (editCategory || 'SEO GUIDE').toUpperCase(),
+                              reading_time: `${Math.max(1, Math.ceil(editBody.split(/\s+/).length / 210))} min read`,
+                              brand_name: brandKit?.brand_name || website.name,
+                              domain: website.domain.replace(/^www\./i, ''),
+                              logo_url: brandKit?.logo_url || null,
+                              logo_data_uri: brandKit?.logo_data_uri || null,
+                              primary_color: brandKit?.primary_color || '#10b981',
+                              accent_color: brandKit?.accent_color || '#3b82f6',
+                              background_color: brandKit?.background_color || '#09090b',
+                              author_name: brandKit?.author_name || `${website.name} Editorial Team`,
+                            }
                       }
                       brandKit={brandKit}
+                      onBrandKitUpdated={(kit) => {
+                        setBrandKit(kit);
+                        setKitDraft(kit);
+                      }}
                       savedImageData={activeArticle.banner_image_data}
                       isSaving={isSavingBanner}
                       onSaveBanner={handleSaveBanner}

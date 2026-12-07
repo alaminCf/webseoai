@@ -11,21 +11,30 @@ import {
   CheckCircle2,
   RefreshCw,
   Shapes,
+  Wand2,
+  Globe,
+  X,
 } from 'lucide-react';
 import { ArticleBannerConfig, ContentBrandKit } from '@/types';
+import { api } from '@/lib/api';
 import {
   BannerGraphicTheme,
   detectGraphicThemeFromTopic,
+  getTopicPalette,
   renderBannerToCanvas,
 } from './bannerCanvasRenderer';
 
 interface BlogBannerDesignerProps {
+  websiteId?: number;
+  targetKeyword?: string;
+  category?: string;
   initialConfig: ArticleBannerConfig;
   brandKit: ContentBrandKit | null;
   savedImageData?: string | null;
   isSaving?: boolean;
   onSaveBanner: (config: ArticleBannerConfig, dataUrl: string) => Promise<void>;
   onUploadLogoToBrandKit?: (logoDataUrl: string) => Promise<void>;
+  onBrandKitUpdated?: (kit: ContentBrandKit) => void;
 }
 
 const TEMPLATES: Array<{ id: ArticleBannerConfig['template']; label: string; desc: string }> = [
@@ -36,53 +45,92 @@ const TEMPLATES: Array<{ id: ArticleBannerConfig['template']; label: string; des
 ];
 
 const GRAPHIC_THEMES: Array<{ id: BannerGraphicTheme; label: string }> = [
+  { id: 'elderly_care', label: 'Elderly Care' },
+  { id: 'baby_nanny', label: 'Baby & Nanny' },
+  { id: 'home_nursing', label: 'Home Nursing' },
+  { id: 'medical_transport', label: 'Medical Transport' },
+  { id: 'physiotherapy', label: 'Physiotherapy' },
   { id: 'healthcare', label: 'Care & Medical' },
+  { id: 'pricing_guide', label: 'Pricing Guide' },
   { id: 'home_service', label: 'Home Services' },
+  { id: 'real_estate', label: 'Real Estate' },
   { id: 'seo_growth', label: 'SEO & Growth' },
   { id: 'ecommerce', label: 'Product / Shop' },
-  { id: 'finance', label: 'Pricing & Cost' },
+  { id: 'finance', label: 'Finance' },
   { id: 'tech_ai', label: 'Tech & AI' },
   { id: 'editorial', label: 'Editorial Guide' },
 ];
 
 export function BlogBannerDesigner({
+  websiteId,
+  targetKeyword,
+  category,
   initialConfig,
   brandKit,
   savedImageData,
   isSaving = false,
   onSaveBanner,
   onUploadLogoToBrandKit,
+  onBrandKitUpdated,
 }: BlogBannerDesignerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const detectedTheme =
+    initialConfig.graphic_theme ||
+    detectGraphicThemeFromTopic(`${targetKeyword || ''} ${initialConfig.headline || ''} ${category || ''}`);
+  const defaultPalette = getTopicPalette(detectedTheme);
+
   const [config, setConfig] = useState<ArticleBannerConfig>(() => ({
     template: initialConfig.template || brandKit?.default_banner_template || 'editorial_dark',
-    graphic_theme:
-      initialConfig.graphic_theme ||
-      detectGraphicThemeFromTopic(`${initialConfig.headline || ''} ${initialConfig.subtitle || ''}`),
+    graphic_theme: detectedTheme,
     headline: initialConfig.headline || 'Your Blog Post Headline',
     subtitle: initialConfig.subtitle || 'Practical Insights & Step-by-Step Guide',
-    badge_text: initialConfig.badge_text || 'SEO GUIDE',
+    badge_text: initialConfig.badge_text || (category || 'SEO GUIDE').toUpperCase(),
     reading_time: initialConfig.reading_time || '3 min read',
     brand_name: initialConfig.brand_name || brandKit?.brand_name || 'Your Brand',
-    domain: initialConfig.domain || '',
+    domain: (initialConfig.domain || '').replace(/^www\./i, ''),
     logo_url: initialConfig.logo_url ?? brandKit?.logo_url ?? null,
-    primary_color: initialConfig.primary_color || brandKit?.primary_color || '#10b981',
-    accent_color: initialConfig.accent_color || brandKit?.accent_color || '#3b82f6',
-    background_color: initialConfig.background_color || brandKit?.background_color || '#09090b',
+    logo_data_uri: initialConfig.logo_data_uri ?? brandKit?.logo_data_uri ?? null,
+    ai_artwork_url: initialConfig.ai_artwork_url ?? null,
+    primary_color: initialConfig.primary_color || defaultPalette.primary,
+    accent_color: initialConfig.accent_color || defaultPalette.accent,
+    background_color: initialConfig.background_color || defaultPalette.background,
     author_name: initialConfig.author_name || brandKit?.author_name || 'Editorial Team',
   }));
 
   const [loadedLogo, setLoadedLogo] = useState<HTMLImageElement | null>(null);
+  const [loadedArtwork, setLoadedArtwork] = useState<HTMLImageElement | null>(null);
   const [logoStatus, setLogoStatus] = useState<'none' | 'loaded' | 'cors_fallback'>('none');
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(savedImageData ? 'Saved' : null);
+  const [isGeneratingAiArt, setIsGeneratingAiArt] = useState(false);
+  const [isFetchingLogo, setIsFetchingLogo] = useState(false);
+  const [aiArtNotice, setAiArtNotice] = useState<string | null>(null);
+
+  // Sync newly resolved CORS-free logo_data_uri from brandKit automatically
+  useEffect(() => {
+    if (brandKit?.logo_data_uri && !config.logo_data_uri) {
+      setConfig((prev) => ({
+        ...prev,
+        logo_url: brandKit.logo_url || prev.logo_url,
+        logo_data_uri: brandKit.logo_data_uri || prev.logo_data_uri,
+      }));
+    }
+  }, [brandKit?.logo_data_uri, brandKit?.logo_url, config.logo_data_uri]);
+
+  const effectiveLogoSrc = config.logo_data_uri || config.logo_url || null;
 
   useEffect(() => {
-    if (!config.logo_url) return;
+    if (!effectiveLogoSrc) {
+      setLoadedLogo(null);
+      setLogoStatus('none');
+      return;
+    }
     let cancelled = false;
     const img = new window.Image();
-    img.crossOrigin = 'anonymous';
+    if (!effectiveLogoSrc.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       if (!cancelled) {
         setLoadedLogo(img);
@@ -95,17 +143,39 @@ export function BlogBannerDesigner({
         setLogoStatus('cors_fallback');
       }
     };
-    img.src = config.logo_url;
+    img.src = effectiveLogoSrc;
     return () => {
       cancelled = true;
     };
-  }, [config.logo_url]);
+  }, [effectiveLogoSrc]);
+
+  useEffect(() => {
+    if (!config.ai_artwork_url) {
+      setLoadedArtwork(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new window.Image();
+    if (!config.ai_artwork_url.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      if (!cancelled) setLoadedArtwork(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setLoadedArtwork(null);
+    };
+    img.src = config.ai_artwork_url;
+    return () => {
+      cancelled = true;
+    };
+  }, [config.ai_artwork_url]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderBannerToCanvas(canvas, config, config.logo_url ? loadedLogo : null);
-  }, [config, loadedLogo]);
+    renderBannerToCanvas(canvas, config, effectiveLogoSrc ? loadedLogo : null, loadedArtwork);
+  }, [config, loadedLogo, loadedArtwork, effectiveLogoSrc]);
 
   const exportBannerDataUrl = (): string => {
     const canvas = canvasRef.current;
@@ -121,6 +191,66 @@ export function BlogBannerDesigner({
     const dataUrl = exportBannerDataUrl();
     await onSaveBanner(config, dataUrl);
     setLastSavedAt(new Date().toLocaleTimeString());
+  };
+
+  const handleGenerateAiTopicBanner = async () => {
+    if (!websiteId) return;
+    setIsGeneratingAiArt(true);
+    setAiArtNotice(null);
+    try {
+      const res = await api.post<{
+        artwork_data_uri: string | null;
+        source: 'gemini_ai' | 'vector_scene';
+        graphic_theme: BannerGraphicTheme;
+        palette: { primary: string; accent: string; background: string };
+      }>(`/websites/${websiteId}/content/generate-banner-artwork`, {
+        title: config.headline,
+        keyword: targetKeyword || config.subtitle || config.headline,
+        category: category || config.badge_text || '',
+      });
+      if (res.success && res.data) {
+        const { artwork_data_uri, source, graphic_theme, palette } = res.data;
+        setConfig((prev) => ({
+          ...prev,
+          graphic_theme: graphic_theme || prev.graphic_theme,
+          ai_artwork_url: artwork_data_uri || null,
+          primary_color: palette?.primary || prev.primary_color,
+          accent_color: palette?.accent || prev.accent_color,
+          background_color: palette?.background || prev.background_color,
+        }));
+        setAiArtNotice(
+          source === 'gemini_ai'
+            ? 'Custom AI topic visual generated! Click "Save Banner to Post" to lock it in.'
+            : 'Applied topic-matched palette & bespoke editorial scene for this keyword.'
+        );
+      } else {
+        setAiArtNotice(res.error?.message || 'Could not generate AI artwork right now.');
+      }
+    } catch {
+      setAiArtNotice('Network error while generating AI topic banner.');
+    } finally {
+      setIsGeneratingAiArt(false);
+    }
+  };
+
+  const handleAutoFetchSiteLogo = async () => {
+    if (!websiteId) return;
+    setIsFetchingLogo(true);
+    try {
+      const res = await api.post<ContentBrandKit>(`/websites/${websiteId}/content/refresh-brand-logo`, {});
+      if (res.success && res.data) {
+        setConfig((prev) => ({
+          ...prev,
+          logo_url: res.data?.logo_url ?? prev.logo_url,
+          logo_data_uri: res.data?.logo_data_uri ?? prev.logo_data_uri,
+        }));
+        if (onBrandKitUpdated) {
+          onBrandKitUpdated(res.data);
+        }
+      }
+    } finally {
+      setIsFetchingLogo(false);
+    }
   };
 
   const handleDownload = () => {
@@ -139,7 +269,7 @@ export function BlogBannerDesigner({
     reader.onload = async () => {
       const dataUri = String(reader.result || '');
       if (dataUri) {
-        setConfig((prev) => ({ ...prev, logo_url: dataUri }));
+        setConfig((prev) => ({ ...prev, logo_url: dataUri, logo_data_uri: dataUri }));
         if (onUploadLogoToBrandKit) {
           await onUploadLogoToBrandKit(dataUri);
         }
@@ -154,17 +284,28 @@ export function BlogBannerDesigner({
         <div>
           <h4 className="text-sm font-bold text-white flex items-center gap-2">
             <ImageIcon className="w-4 h-4 text-emerald-400" />
-            Topic-Graphic Branded Blog Banner Designer (1200×630)
+            AI Topic-Graphic Branded Blog Banner Designer (1200×630)
           </h4>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Automatically illustrates custom topic graphics with your Company Logo &amp; brand colors. Auto-uploads as Featured Image on publish.
+            Designs a unique visual tailored to this blog&apos;s topic with your original Website Logo. Auto-uploads as Featured Image on publish.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {lastSavedAt && (
             <span className="text-[11px] text-emerald-400 flex items-center gap-1 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full">
               <CheckCircle2 className="w-3 h-3" /> {lastSavedAt === 'Saved' ? 'Banner Saved' : `Saved ${lastSavedAt}`}
             </span>
+          )}
+          {websiteId && (
+            <button
+              type="button"
+              disabled={isGeneratingAiArt}
+              onClick={handleGenerateAiTopicBanner}
+              className="px-3 py-2 text-xs font-semibold rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 hover:bg-indigo-500/30 flex items-center gap-1.5 disabled:opacity-60"
+            >
+              {isGeneratingAiArt ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+              {isGeneratingAiArt ? 'Designing AI Visual...' : 'AI Design Banner for Topic'}
+            </button>
           )}
           <button
             type="button"
@@ -185,6 +326,21 @@ export function BlogBannerDesigner({
         </div>
       </div>
 
+      {aiArtNotice && (
+        <div className="flex items-center justify-between gap-2 text-xs text-indigo-200 bg-indigo-500/10 border border-indigo-500/30 rounded-xl px-3.5 py-2">
+          <span>{aiArtNotice}</span>
+          {config.ai_artwork_url && (
+            <button
+              type="button"
+              onClick={() => setConfig((prev) => ({ ...prev, ai_artwork_url: null }))}
+              className="text-[11px] text-zinc-300 hover:text-white flex items-center gap-1 shrink-0"
+            >
+              <X className="w-3 h-3" /> Switch to Vector Scene
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Live 1200x630 Canvas Preview */}
       <div className="rounded-2xl overflow-hidden border border-zinc-800 bg-zinc-950 shadow-2xl">
         <canvas
@@ -197,17 +353,34 @@ export function BlogBannerDesigner({
 
       {/* Topic Graphic Illustration Selector */}
       <div className="bg-zinc-900/50 border border-zinc-800/80 rounded-xl p-3.5 space-y-2">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-          <Shapes className="w-3.5 h-3.5 text-emerald-400" /> Topic Graphic Artwork Style (Auto-Matched to Keyword)
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <Shapes className="w-3.5 h-3.5 text-emerald-400" /> Topic Scene &amp; Color Palette (Auto-Matched to Blog Topic)
+          </div>
+          {config.ai_artwork_url && (
+            <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+              AI Custom Artwork Active
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {GRAPHIC_THEMES.map((g) => (
             <button
               key={g.id}
               type="button"
-              onClick={() => setConfig((prev) => ({ ...prev, graphic_theme: g.id }))}
+              onClick={() => {
+                const pal = getTopicPalette(g.id);
+                setConfig((prev) => ({
+                  ...prev,
+                  graphic_theme: g.id,
+                  ai_artwork_url: null,
+                  primary_color: pal.primary,
+                  accent_color: pal.accent,
+                  background_color: pal.background,
+                }));
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                config.graphic_theme === g.id
+                config.graphic_theme === g.id && !config.ai_artwork_url
                   ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
                   : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
               }`}
@@ -294,15 +467,15 @@ export function BlogBannerDesigner({
         <div className="space-y-3">
           <div>
             <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 block mb-1">
-              Company Logo (Upload PNG/SVG or Paste URL)
+              Original Website Logo (Auto-Fetched or Upload PNG/SVG)
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 type="text"
-                placeholder="https://yourdomain.com/logo.png"
+                placeholder="https://yourdomain.com/images/logo.png"
                 value={config.logo_url?.startsWith('data:') ? '(Uploaded Company Logo)' : (config.logo_url || '')}
-                onChange={(e) => setConfig((prev) => ({ ...prev, logo_url: e.target.value || null }))}
-                className="flex-1 px-3 py-2 text-xs rounded-lg bg-zinc-950 border border-zinc-800 text-white focus:border-emerald-500 focus:outline-none"
+                onChange={(e) => setConfig((prev) => ({ ...prev, logo_url: e.target.value || null, logo_data_uri: null }))}
+                className="flex-1 min-w-[160px] px-3 py-2 text-xs rounded-lg bg-zinc-950 border border-zinc-800 text-white focus:border-emerald-500 focus:outline-none"
               />
               <input
                 ref={fileInputRef}
@@ -311,17 +484,33 @@ export function BlogBannerDesigner({
                 onChange={handleLogoFileChange}
                 className="hidden"
               />
+              {websiteId && (
+                <button
+                  type="button"
+                  disabled={isFetchingLogo}
+                  onClick={handleAutoFetchSiteLogo}
+                  className="px-3 py-2 text-xs font-medium rounded-lg bg-emerald-500/15 border border-emerald-500/40 hover:bg-emerald-500/25 text-emerald-300 flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+                >
+                  {isFetchingLogo ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+                  Fetch Site Logo
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="px-3 py-2 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 flex items-center gap-1.5 shrink-0"
               >
-                <Upload className="w-3.5 h-3.5" /> Upload Logo
+                <Upload className="w-3.5 h-3.5" /> Upload
               </button>
             </div>
+            {logoStatus === 'loaded' && (
+              <p className="text-[11px] text-emerald-400 mt-1 flex items-center gap-1">
+                <CheckCircle2 className="w-3 h-3" /> Original website logo embedded cleanly (CORS-free high-res PNG).
+              </p>
+            )}
             {logoStatus === 'cors_fallback' && (
               <p className="text-[11px] text-amber-400 mt-1">
-                External logo URL blocks cross-origin canvas export. Click &quot;Upload Logo&quot; above to embed it cleanly in high-res PNG!
+                External logo URL blocks direct browser access. Click &quot;Fetch Site Logo&quot; to proxy it server-side or upload PNG.
               </p>
             )}
           </div>

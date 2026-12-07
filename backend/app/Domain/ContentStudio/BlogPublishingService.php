@@ -22,29 +22,51 @@ class BlogPublishingService
 {
     /**
      * Resolve effective Company Brand Kit for a website (for Branded Blog Banners & Live Preview).
+     * Automatically discovers the website's real original logo and caches a CORS-free base64 data URI
+     * so HTML5 <canvas> renders the authentic logo with zero cross-origin failures.
      */
-    public static function resolveBrandKit(Website $website): array
+    public static function resolveBrandKit(Website $website, bool $autoDiscoverLogo = true): array
     {
         $settings = is_array($website->settings) ? $website->settings : [];
         $brand = is_array($settings['content_branding'] ?? null) ? $settings['content_branding'] : [];
         $orgWl = $website->organization ? $website->organization->getWhiteLabelSettings() : [];
 
-        // Try crawled favicon as automatic fallback logo if user hasn't uploaded one yet
-        $autoFavicon = null;
-        if (empty($brand['logo_url']) && empty($orgWl['logo_url'])) {
+        $logoUrl = $brand['logo_url'] ?? ($orgWl['logo_url'] ?? null);
+        $logoDataUri = $brand['logo_data_uri'] ?? null;
+
+        // If user uploaded a data:image/... URI directly into logo_url, treat it as CORS-free logo_data_uri too
+        if (is_string($logoUrl) && str_starts_with($logoUrl, 'data:image/')) {
+            $logoDataUri = $logoUrl;
+        }
+
+        // Auto-discover the website's real header/JSON-LD logo & proxy to CORS-free data URI once (outside unit tests)
+        $isGenericFavicon = is_string($logoUrl) && (str_contains($logoUrl, 'google.com/s2/favicons') || str_ends_with(strtolower($logoUrl), '/favicon.ico'));
+        if ($autoDiscoverLogo && !app()->runningUnitTests() && (empty($logoDataUri) || empty($logoUrl) || $isGenericFavicon)) {
+            $discovered = self::discoverAndProxyWebsiteLogo($website, false);
+            if (!empty($discovered['logo_url'])) {
+                $logoUrl = $discovered['logo_url'];
+            }
+            if (!empty($discovered['logo_data_uri'])) {
+                $logoDataUri = $discovered['logo_data_uri'];
+            }
+        }
+
+        // Fallback to crawled favicon only if discovery produced nothing
+        if (empty($logoUrl)) {
             try {
-                $autoFavicon = CrawledPage::where('website_id', $website->id)
+                $logoUrl = CrawledPage::where('website_id', $website->id)
                     ->whereNotNull('favicon_url')
                     ->orderByDesc('id')
                     ->value('favicon_url');
             } catch (Throwable) {
-                $autoFavicon = null;
+                $logoUrl = null;
             }
         }
 
         return [
             'brand_name' => trim((string) ($brand['brand_name'] ?? $website->name ?: ($orgWl['brand_name'] ?? $website->domain))),
-            'logo_url' => $brand['logo_url'] ?? ($orgWl['logo_url'] ?? $autoFavicon),
+            'logo_url' => $logoUrl,
+            'logo_data_uri' => $logoDataUri,
             'primary_color' => (string) ($brand['primary_color'] ?? ($orgWl['primary_color'] ?? '#10b981')),
             'accent_color' => (string) ($brand['accent_color'] ?? '#3b82f6'),
             'background_color' => (string) ($brand['background_color'] ?? '#09090b'),
@@ -56,16 +78,234 @@ class BlogPublishingService
     }
 
     /**
+     * Fetch the website homepage server-side, extract its REAL original logo (<img class="...logo...">,
+     * JSON-LD Organization logo, og:logo, apple-touch-icon), and download it into a CORS-free base64 Data URI.
+     */
+    public static function discoverAndProxyWebsiteLogo(Website $website, bool $forceRefresh = false): array
+    {
+        $settings = is_array($website->settings) ? $website->settings : [];
+        $brand = is_array($settings['content_branding'] ?? null) ? $settings['content_branding'] : [];
+
+        // Avoid hammering remote site repeatedly if we already tried recently (unless forced)
+        if (!$forceRefresh && !empty($brand['logo_discovered_at']) && !empty($brand['logo_data_uri'])) {
+            return [
+                'logo_url' => $brand['logo_url'] ?? null,
+                'logo_data_uri' => $brand['logo_data_uri'] ?? null,
+            ];
+        }
+
+        $targetUrl = rtrim((string) ($website->target_url ?: "https://{$website->domain}"), '/');
+        $canonicalUrl = preg_replace('#^https?://www\.#i', 'https://', $targetUrl) ?: $targetUrl;
+        $logoUrl = null;
+        $logoDataUri = null;
+
+        try {
+            $existingUrl = trim((string) ($brand['logo_url'] ?? ''));
+            $isUsableExisting = $existingUrl !== ''
+                && !str_contains($existingUrl, 'google.com/s2/favicons')
+                && !str_ends_with(strtolower($existingUrl), '/favicon.ico');
+
+            if (!$forceRefresh && $isUsableExisting) {
+                $logoUrl = $existingUrl;
+                $logoDataUri = str_starts_with($existingUrl, 'data:image/')
+                    ? $existingUrl
+                    : self::fetchImageAsDataUri($existingUrl);
+            }
+
+            if (empty($logoDataUri)) {
+                $res = Http::withHeaders([
+                    'User-Agent' => 'Mozilla/5.0 (compatible; WebSeoAiBrandBot/2.0)',
+                    'Accept' => 'text/html,application/xhtml+xml',
+                ])->timeout(10)->get($canonicalUrl);
+
+                if (!$res->successful() && $canonicalUrl !== $targetUrl) {
+                    $res = Http::withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; WebSeoAiBrandBot/2.0)'])
+                        ->timeout(10)->get($targetUrl);
+                }
+
+                if ($res->successful()) {
+                    $candidates = self::extractLogoCandidatesFromHtml($res->body(), $canonicalUrl);
+                    foreach ($candidates as $candUrl) {
+                        $dataUri = self::fetchImageAsDataUri($candUrl);
+                        if ($dataUri !== null) {
+                            $logoUrl = $candUrl;
+                            $logoDataUri = $dataUri;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ($logoUrl || $logoDataUri) {
+                $brand['logo_url'] = $logoUrl ?? ($brand['logo_url'] ?? null);
+                $brand['logo_data_uri'] = $logoDataUri ?? ($brand['logo_data_uri'] ?? null);
+                $brand['logo_discovered_at'] = now()->toIso8601String();
+                $settings['content_branding'] = $brand;
+                $website->update(['settings' => $settings]);
+            }
+        } catch (Throwable) {
+            // Non-fatal; banner falls back cleanly
+        }
+
+        return [
+            'logo_url' => $logoUrl,
+            'logo_data_uri' => $logoDataUri,
+        ];
+    }
+
+    /**
+     * Extract prioritized original logo URL candidates from a website's homepage HTML.
+     */
+    public static function extractLogoCandidatesFromHtml(string $html, string $baseUrl): array
+    {
+        $parsed = parse_url($baseUrl);
+        $origin = ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '');
+        $resolve = static function (string $raw) use ($origin, $baseUrl): ?string {
+            $u = html_entity_decode(trim($raw), ENT_QUOTES);
+            if ($u === '' || str_starts_with($u, 'data:')) {
+                return null;
+            }
+            if (str_starts_with($u, '//')) {
+                return 'https:' . $u;
+            }
+            if (str_starts_with($u, '/')) {
+                return $origin . $u;
+            }
+            if (!preg_match('#^https?://#i', $u)) {
+                return rtrim($baseUrl, '/') . '/' . ltrim($u, '/');
+            }
+            return $u;
+        };
+
+        $ranked = [];
+
+        // Priority 1: <img> tags with "logo" in class, id, alt, or src
+        if (preg_match_all('/<img\b[^>]*>/i', $html, $imgMatches)) {
+            foreach ($imgMatches[0] as $tag) {
+                if (!preg_match('/src=["\']([^"\']+)["\']/i', $tag, $srcM)) {
+                    continue;
+                }
+                $src = $resolve($srcM[1]);
+                if (!$src) {
+                    continue;
+                }
+                $lowerTag = strtolower($tag);
+                $lowerSrc = strtolower($src);
+                $score = 0;
+                if (preg_match('/(brand-?logo|site-?logo|header-?logo|navbar-?brand|logo-?img)/i', $lowerTag)) {
+                    $score += 100;
+                } elseif (str_contains($lowerTag, 'logo') || str_contains($lowerSrc, 'logo')) {
+                    $score += 75;
+                } else {
+                    continue;
+                }
+                if (preg_match('/\.(png|webp|svg)(\?|$)/i', $lowerSrc)) {
+                    $score += 20;
+                }
+                if (str_contains($lowerTag, 'footer')) {
+                    $score -= 15;
+                }
+                if (preg_match('/(white|dark|light|mono)/i', $lowerSrc)) {
+                    $score -= 5;
+                }
+                $ranked[$src] = max($ranked[$src] ?? 0, $score);
+            }
+        }
+
+        // Priority 2: Schema.org JSON-LD "logo": { "url": "..." } or "logo": "https://..."
+        if (preg_match_all('/"logo"\s*:\s*(?:\{[^}]*"url"\s*:\s*"([^"]+)"|"([^"]+)")/i', $html, $ldMatches, PREG_SET_ORDER)) {
+            foreach ($ldMatches as $m) {
+                $raw = str_replace('\/', '/', $m[1] !== '' ? $m[1] : ($m[2] ?? ''));
+                $src = $resolve($raw);
+                if ($src) {
+                    $ranked[$src] = max($ranked[$src] ?? 0, 90);
+                }
+            }
+        }
+
+        // Priority 3: apple-touch-icon / og:logo / png icon
+        if (preg_match_all('/<link[^>]+rel=["\'][^"\']*(?:apple-touch-icon|icon)[^"\']*["\'][^>]*>/i', $html, $linkMatches)) {
+            foreach ($linkMatches[0] as $tag) {
+                if (preg_match('/href=["\']([^"\']+)["\']/i', $tag, $hrefM)) {
+                    $src = $resolve($hrefM[1]);
+                    if ($src) {
+                        $score = str_contains(strtolower($tag), 'apple-touch-icon') ? 55 : 35;
+                        $ranked[$src] = max($ranked[$src] ?? 0, $score);
+                    }
+                }
+            }
+        }
+
+        arsort($ranked);
+        return array_slice(array_keys($ranked), 0, 6);
+    }
+
+    /**
+     * Download an image URL server-side and return a browser-safe CORS-free base64 Data URI.
+     */
+    public static function fetchImageAsDataUri(string $url): ?string
+    {
+        if (str_starts_with($url, 'data:image/')) {
+            return $url;
+        }
+        try {
+            $res = Http::withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (compatible; WebSeoAiBrandBot/2.0)',
+                'Accept' => 'image/png,image/webp,image/svg+xml,image/jpeg,image/*,*/*;q=0.8',
+            ])->timeout(10)->get($url);
+
+            if (!$res->successful()) {
+                return null;
+            }
+            $body = $res->body();
+            if ($body === '' || strlen($body) > 1500000) {
+                return null;
+            }
+            $ct = strtolower(trim(explode(';', (string) $res->header('Content-Type'))[0] ?? ''));
+            if (!str_starts_with($ct, 'image/')) {
+                if (str_starts_with(ltrim($body), '<svg')) {
+                    $ct = 'image/svg+xml';
+                } elseif (str_starts_with($body, "\x89PNG")) {
+                    $ct = 'image/png';
+                } elseif (str_starts_with($body, "\xFF\xD8")) {
+                    $ct = 'image/jpeg';
+                } elseif (str_starts_with($body, 'RIFF') && str_contains(substr($body, 0, 16), 'WEBP')) {
+                    $ct = 'image/webp';
+                } else {
+                    return null;
+                }
+            }
+            return "data:{$ct};base64," . base64_encode($body);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * Save updated Company Brand Kit into website.settings['content_branding'].
      */
     public function updateBrandKit(Website $website, array $payload): array
     {
         $settings = is_array($website->settings) ? $website->settings : [];
-        $current = self::resolveBrandKit($website);
+        $current = self::resolveBrandKit($website, false);
+
+        $newLogoUrl = array_key_exists('logo_url', $payload) ? ($payload['logo_url'] ?: null) : $current['logo_url'];
+        $newLogoDataUri = $current['logo_data_uri'] ?? null;
+
+        if (array_key_exists('logo_url', $payload)) {
+            if (empty($newLogoUrl)) {
+                $newLogoDataUri = null;
+            } elseif (str_starts_with((string) $newLogoUrl, 'data:image/')) {
+                $newLogoDataUri = (string) $newLogoUrl;
+            } elseif (!app()->runningUnitTests()) {
+                $newLogoDataUri = self::fetchImageAsDataUri((string) $newLogoUrl);
+            }
+        }
 
         $updated = [
             'brand_name' => mb_substr(trim((string) ($payload['brand_name'] ?? $current['brand_name'])), 0, 120),
-            'logo_url' => array_key_exists('logo_url', $payload) ? ($payload['logo_url'] ?: null) : $current['logo_url'],
+            'logo_url' => $newLogoUrl,
+            'logo_data_uri' => $newLogoDataUri,
             'primary_color' => $this->sanitizeHexColor($payload['primary_color'] ?? $current['primary_color'], '#10b981'),
             'accent_color' => $this->sanitizeHexColor($payload['accent_color'] ?? $current['accent_color'], '#3b82f6'),
             'background_color' => $this->sanitizeHexColor($payload['background_color'] ?? $current['background_color'], '#09090b'),
@@ -911,13 +1151,25 @@ class BlogPublishingService
     }
 
     /**
-     * Normalize Markdown for clean rendering on Markdown-based website blogs (e.g. Laravel Str::markdown):
-     * strips any accidental <script> or raw HTML wrapper tags and deduplicates repeated FAQ blocks.
+     * Normalize Markdown for clean rendering on Markdown-based website blogs (e.g. Laravel Str::markdown
+     * or custom Blade Markdown converters):
+     * - Strips leading `# H1` duplicate title (website blog page already renders <h1>$post->title</h1>)
+     * - Strips raw `<script>` blocks, standalone `---` rules, and outer `*italic*` wrappers
+     * - Deduplicates repeated `## Frequently Asked Questions` blocks
      */
     private function cleanMarkdownForAdminPanel(string $markdown): string
     {
         $md = str_replace(["\r\n", "\r"], "\n", trim($markdown));
         $md = preg_replace('#<script\b[^>]*>.*?</script>#is', '', $md) ?? $md;
+
+        // Strip leading single-# H1 line (duplicated above cover image by website template)
+        $md = preg_replace('/\A#\s+[^\n]+\n*/', '', $md) ?? $md;
+
+        // Strip standalone horizontal rule lines (`---` or `***`)
+        $md = preg_replace('/^\s*(?:-{3,}|\*{3,})\s*$/m', '', $md) ?? $md;
+
+        // Unwrap full-paragraph single-asterisk *italic* lines (minimal parsers print literal *)
+        $md = preg_replace('/^\*([^*\n][^\n]*?)\*$/m', '$1', $md) ?? $md;
 
         // Deduplicate accidental second "## Frequently Asked Questions" section
         $faqMatches = [];

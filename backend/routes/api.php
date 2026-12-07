@@ -217,6 +217,8 @@ Route::prefix('v1')->group(function () {
             Route::post('/websites/{id}/content/generate-blog', [ContentStudioController::class, 'generateBlogFromKeyword']);
             Route::get('/websites/{id}/content/brand-kit', [ContentStudioController::class, 'getBrandKit']);
             Route::put('/websites/{id}/content/brand-kit', [ContentStudioController::class, 'updateBrandKit']);
+            Route::post('/websites/{id}/content/refresh-brand-logo', [ContentStudioController::class, 'refreshBrandLogo']);
+            Route::post('/websites/{id}/content/generate-banner-artwork', [ContentStudioController::class, 'generateBannerArtwork']);
             Route::get('/websites/{id}/content/publishing-channels', [ContentStudioController::class, 'getPublishingChannels']);
             Route::get('/websites/{id}/content/calendar', [ContentStudioController::class, 'getContentCalendar']);
             Route::post('/websites/{id}/content/generate-titles-meta', [ContentStudioController::class, 'generateTitlesAndMeta']);

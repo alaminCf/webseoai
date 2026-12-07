@@ -156,7 +156,11 @@ export function BlogLivePreview({
   const readMins = Math.max(1, Math.ceil(wordCount / 200));
 
   const brandName = brandKit?.brand_name || website.name;
-  const logoUrl = article.banner_config?.logo_url || brandKit?.logo_url;
+  const logoUrl =
+    article.banner_config?.logo_data_uri ||
+    brandKit?.logo_data_uri ||
+    article.banner_config?.logo_url ||
+    brandKit?.logo_url;
   const primaryColor = article.banner_config?.primary_color || brandKit?.primary_color || '#10b981';
   const accentColor = article.banner_config?.accent_color || brandKit?.accent_color || '#3b82f6';
   const blogBase = brandKit?.blog_base_path || '/blog';
@@ -203,8 +207,10 @@ export function BlogLivePreview({
       badge_text: (article.category || 'SEO GUIDE').toUpperCase(),
       reading_time: `${readMins} min read`,
       brand_name: brandName,
-      domain: website.domain,
-      logo_url: logoUrl || null,
+      domain: website.domain.replace(/^www\./i, ''),
+      logo_url: article.banner_config?.logo_url || brandKit?.logo_url || null,
+      logo_data_uri: article.banner_config?.logo_data_uri || brandKit?.logo_data_uri || null,
+      ai_artwork_url: article.banner_config?.ai_artwork_url || null,
       primary_color: primaryColor,
       accent_color: accentColor,
       background_color: brandKit?.background_color || '#09090b',

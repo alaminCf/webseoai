@@ -437,7 +437,21 @@ export interface ContentRevision {
 
 export interface ArticleBannerConfig {
   template: 'editorial_dark' | 'modern_split' | 'bold_magazine' | 'minimal_grid';
-  graphic_theme?: 'healthcare' | 'home_service' | 'seo_growth' | 'ecommerce' | 'finance' | 'tech_ai' | 'editorial';
+  graphic_theme?:
+    | 'elderly_care'
+    | 'baby_nanny'
+    | 'home_nursing'
+    | 'medical_transport'
+    | 'physiotherapy'
+    | 'healthcare'
+    | 'pricing_guide'
+    | 'home_service'
+    | 'real_estate'
+    | 'seo_growth'
+    | 'ecommerce'
+    | 'finance'
+    | 'tech_ai'
+    | 'editorial';
   headline: string;
   subtitle?: string;
   badge_text?: string;
@@ -445,6 +459,8 @@ export interface ArticleBannerConfig {
   brand_name?: string;
   domain?: string;
   logo_url?: string | null;
+  logo_data_uri?: string | null;
+  ai_artwork_url?: string | null;
   primary_color?: string;
   accent_color?: string;
   background_color?: string;
@@ -512,6 +528,7 @@ export interface ContentArticle {
 export interface ContentBrandKit {
   brand_name: string;
   logo_url: string | null;
+  logo_data_uri?: string | null;
   primary_color: string;
   accent_color: string;
   background_color: string;
