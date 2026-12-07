@@ -1,0 +1,86 @@
+name: Deploy Live to webseoai.techboloy.com
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - 'backend/**'
+      - 'scripts/deploy_directadmin.py'
+      - '.github/workflows/deploy-live.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-webseoai-live
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & Deploy to DirectAdmin
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify DirectAdmin secrets are configured
+        env:
+          DA_HOST: ${{ secrets.DA_HOST }}
+          DA_USER: ${{ secrets.DA_USER }}
+          DA_PASSWORD: ${{ secrets.DA_PASSWORD }}
+        run: |
+          if [ -z "$DA_HOST" ] || [ -z "$DA_USER" ] || [ -z "$DA_PASSWORD" ]; then
+            echo "::error::Missing DirectAdmin secrets (DA_HOST, DA_USER, DA_PASSWORD). Add them in GitHub Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build Next.js static export
+        working-directory: frontend
+        env:
+          NEXT_STATIC_EXPORT: '1'
+          NEXT_PUBLIC_API_URL: 'https://webseoai.techboloy.com/api/v1'
+        run: npm run build
+
+      - name: Package frontend & backend archives
+        run: |
+          # Frontend static export (never overwrite server .htaccess or api-bridge.php)
+          tar -czf /tmp/public_deploy.tar.gz \
+            --exclude='.htaccess' \
+            --exclude='api-bridge.php' \
+            -C frontend/out .
+
+          # Laravel backend source only (never overwrite server .env, vendor/, storage/, bootstrap/cache/)
+          tar -czf /tmp/backend_deploy.tar.gz \
+            -C backend \
+            app \
+            bootstrap/app.php \
+            bootstrap/providers.php \
+            config \
+            database/migrations \
+            routes \
+            resources \
+            composer.json
+
+          ls -lh /tmp/public_deploy.tar.gz /tmp/backend_deploy.tar.gz
+
+      - name: Deploy to DirectAdmin & verify live URLs
+        env:
+          DA_HOST: ${{ secrets.DA_HOST }}
+          DA_USER: ${{ secrets.DA_USER }}
+          DA_PASSWORD: ${{ secrets.DA_PASSWORD }}
+          DA_DOMAIN: 'webseoai.techboloy.com'
+          BACKEND_ARCHIVE: '/tmp/backend_deploy.tar.gz'
+          PUBLIC_ARCHIVE: '/tmp/public_deploy.tar.gz'
+        run: python3 scripts/deploy_directadmin.py
