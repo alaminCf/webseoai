@@ -469,6 +469,23 @@ class ContentStudioProTest extends TestCase
             ->assertJsonPath('data.success', true)
             ->assertJsonPath('data.remote_post_id', '91')
             ->assertJsonPath('data.published_url', 'https://carematebd.com/blog/elderly-home-care-in-dhaka');
+
+        // Plain Blade/Markdown admin forms must receive clean Markdown in `content` (never raw <p>/<h2>/<script> tags that Str::markdown escapes!)
+        Http::assertSent(function ($request) {
+            if ($request->url() !== 'https://carematebd.com/admin/blogs' || $request->method() !== 'POST') {
+                return false;
+            }
+            $contentField = null;
+            foreach ($request->data() as $part) {
+                if (is_array($part) && ($part['name'] ?? '') === 'content') {
+                    $contentField = (string) ($part['contents'] ?? '');
+                }
+            }
+            return $contentField !== null
+                && str_contains($contentField, '## Complete Guide')
+                && !str_contains($contentField, '<p>')
+                && !str_contains($contentField, '<script');
+        });
     }
 
     public function test_admin_panel_login_surfaces_exact_credential_error_instead_of_401(): void

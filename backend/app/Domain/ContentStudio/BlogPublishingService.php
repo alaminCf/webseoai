@@ -759,8 +759,9 @@ class BlogPublishingService
                 ];
             }
 
-            // Step 3: Submit Multipart Blog Post (HTML + SEO Meta + Schema + Branded 1200x630 Banner PNG!)
-            $fields = $this->buildAdminBlogFields($article, $slug, $htmlBody, $publishStatus, $tagsCsv, $brandKit, $uploadBanner);
+            // Step 3: Submit Multipart Blog Post (Clean Markdown for Markdown/Blade panels OR HTML for WYSIWYG panels + 1200x630 Banner PNG!)
+            $prefersHtmlEditor = $formHtml !== '' && $this->detectWysiwygHtmlEditor($formHtml);
+            $fields = $this->buildAdminBlogFields($article, $slug, $htmlBody, $publishStatus, $tagsCsv, $brandKit, $uploadBanner, $prefersHtmlEditor);
             if ($formHtml !== '') {
                 $fields = $this->adaptFieldsToAdminForm($fields, $formHtml, $publishStatus, (string) ($article->category ?? ''));
             }
@@ -859,9 +860,15 @@ class BlogPublishingService
         string $publishStatus,
         string $tagsCsv,
         array $brandKit,
-        bool $uploadBanner
+        bool $uploadBanner,
+        bool $preferHtml = false
     ): array {
         $isLive = $publishStatus === 'publish';
+        $cleanMarkdown = $this->cleanMarkdownForAdminPanel((string) $article->content_body);
+        $cleanHtml = preg_replace('#<script\b[^>]*>.*?</script>#is', '', $htmlBody) ?? $htmlBody;
+        $cleanHtml = trim($cleanHtml);
+        $primaryContent = $preferHtml ? $cleanHtml : $cleanMarkdown;
+
         return [
             'title' => (string) $article->title,
             'slug' => $slug,
@@ -874,16 +881,54 @@ class BlogPublishingService
             'category' => (string) ($article->category ?? 'Guides & Insights'),
             'tags' => $tagsCsv,
             'author' => (string) ($brandKit['author_name'] ?? ''),
-            'content' => $htmlBody,
-            'body' => $htmlBody,
-            'description' => $htmlBody,
-            'content_markdown' => (string) $article->content_body,
+            'content' => $primaryContent,
+            'body' => $primaryContent,
+            'description' => $primaryContent,
+            'content_markdown' => $cleanMarkdown,
+            'content_html' => $cleanHtml,
             'json_ld_schema' => (string) ($article->json_ld_schema ?? ''),
             'status' => $isLive ? 'published' : 'draft',
             'is_published' => $isLive ? '1' : '0',
             'published' => $isLive ? '1' : '0',
             'banner_image_data' => $uploadBanner ? (string) ($article->banner_image_data ?? '') : '',
         ];
+    }
+
+    /**
+     * Detect whether the target Admin Panel blog create form embeds a rich HTML WYSIWYG editor
+     * (TinyMCE, CKEditor, Quill, Trix, Summernote, Froala). Plain Blade/Markdown textareas return false
+     * so we send clean Markdown (preventing Str::markdown / e() from escaping <p><h2> into literal text!).
+     */
+    private function detectWysiwygHtmlEditor(string $formHtml): bool
+    {
+        $lower = strtolower($formHtml);
+        foreach (['tinymce', 'ckeditor', 'quill', 'trix-editor', 'summernote', 'froala', 'suneditor', 'data-editor="html"'] as $sig) {
+            if (str_contains($lower, $sig)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Normalize Markdown for clean rendering on Markdown-based website blogs (e.g. Laravel Str::markdown):
+     * strips any accidental <script> or raw HTML wrapper tags and deduplicates repeated FAQ blocks.
+     */
+    private function cleanMarkdownForAdminPanel(string $markdown): string
+    {
+        $md = str_replace(["\r\n", "\r"], "\n", trim($markdown));
+        $md = preg_replace('#<script\b[^>]*>.*?</script>#is', '', $md) ?? $md;
+
+        // Deduplicate accidental second "## Frequently Asked Questions" section
+        $faqMatches = [];
+        if (preg_match_all('/^##\s+Frequently Asked Questions\b/im', $md, $faqMatches, PREG_OFFSET_CAPTURE) && count($faqMatches[0]) > 1) {
+            $secondOffset = (int) $faqMatches[0][1][1];
+            $md = rtrim(substr($md, 0, $secondOffset));
+        }
+
+        // Collapse 3+ blank lines to clean double newlines
+        $md = preg_replace("/\n{3,}/", "\n\n", $md) ?? $md;
+        return trim($md);
     }
 
     /**
@@ -1080,28 +1125,30 @@ class BlogPublishingService
             }
         }
 
-        // Match <select name="category_id"> if admin form requires a numeric/slug category_id
-        if (preg_match('/<select[^>]+name=["\']category_id["\'][^>]*>(.*?)<\/select>/is', $formHtml, $catSel)) {
-            if (preg_match_all('/<option[^>]+value=["\']([^"\']+)["\'][^>]*>(.*?)<\/option>/is', $catSel[1], $catOpts, PREG_SET_ORDER)) {
-                $matchedId = null;
-                $firstValidId = null;
-                $needle = strtolower(trim($categoryName));
-                foreach ($catOpts as $opt) {
-                    $val = trim($opt[1]);
-                    $label = strtolower(trim(strip_tags($opt[2])));
-                    if ($val === '') {
-                        continue;
+        // Match <select name="category_id"> or <select name="category"> options
+        foreach (['category_id', 'category'] as $catField) {
+            if (preg_match('/<select[^>]+name=["\']' . $catField . '["\'][^>]*>(.*?)<\/select>/is', $formHtml, $catSel)) {
+                if (preg_match_all('/<option[^>]+value=["\']([^"\']+)["\'][^>]*>(.*?)<\/option>/is', $catSel[1], $catOpts, PREG_SET_ORDER)) {
+                    $matchedVal = null;
+                    $firstValidVal = null;
+                    $needle = strtolower(trim($categoryName));
+                    foreach ($catOpts as $opt) {
+                        $val = trim($opt[1]);
+                        $label = strtolower(trim(strip_tags($opt[2])));
+                        if ($val === '') {
+                            continue;
+                        }
+                        if ($firstValidVal === null) {
+                            $firstValidVal = $val;
+                        }
+                        if ($needle !== '' && (str_contains($label, $needle) || str_contains($needle, $label) || str_contains(strtolower($val), $needle))) {
+                            $matchedVal = $val;
+                            break;
+                        }
                     }
-                    if ($firstValidId === null) {
-                        $firstValidId = $val;
+                    if (($matchedVal ?? $firstValidVal) !== null) {
+                        $fields[$catField] = $matchedVal ?? $firstValidVal;
                     }
-                    if ($needle !== '' && (str_contains($label, $needle) || str_contains($needle, $label))) {
-                        $matchedId = $val;
-                        break;
-                    }
-                }
-                if (($matchedId ?? $firstValidId) !== null) {
-                    $fields['category_id'] = $matchedId ?? $firstValidId;
                 }
             }
         }
