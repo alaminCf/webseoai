@@ -158,12 +158,16 @@ def main() -> int:
     backend_dir = f"/domains/{domain}/backend"
     public_dir = f"/domains/{domain}/public_html"
 
-    # 1. Deploy Laravel backend source updates (preserving .env, vendor/, storage/, bootstrap/cache)
+    # 1. Deploy Laravel backend source updates (preserving .env, vendor/, storage/)
     if os.path.isfile(backend_tar):
         archive_name = "backend_deploy.tar.gz"
         da.upload(backend_dir, archive_name, backend_tar, "upload backend archive")
         da.extract(f"{backend_dir}/{archive_name}", backend_dir, "extract backend archive")
         da.delete(backend_dir, f"{backend_dir}/{archive_name}", "cleanup backend archive", allow_missing=True)
+        # Clear stale compiled Laravel route/config caches so newly added API routes take effect immediately!
+        cache_dir = f"{backend_dir}/bootstrap/cache"
+        da.delete(cache_dir, f"{cache_dir}/routes-v7.php", "clear stale routes-v7.php cache", allow_missing=True)
+        da.delete(cache_dir, f"{cache_dir}/config.php", "clear stale config.php cache", allow_missing=True)
 
     # 2. Deploy Next.js static frontend export (preserving .htaccess & api-bridge.php)
     if os.path.isfile(public_tar):
