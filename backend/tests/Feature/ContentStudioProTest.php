@@ -398,4 +398,125 @@ class ContentStudioProTest extends TestCase
             ->assertJsonPath('data.published_url', 'https://carematebd.com/blog/best-caregiver-service-in-dhaka')
             ->assertJsonPath('data.article.status', ContentArticle::STATUS_PUBLISHED);
     }
+
+    public function test_admin_panel_login_aligns_www_host_and_falls_back_from_404_admin_login_to_login(): void
+    {
+        $fakePngDataUri = 'data:image/png;base64,' . base64_encode(str_repeat('CAREBANNERPNG9999', 12));
+
+        $article = ContentArticle::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'created_by' => $this->owner->id,
+            'title' => 'Elderly Home Care in Dhaka',
+            'slug' => 'elderly-home-care-in-dhaka',
+            'target_keyword' => 'elderly home care in dhaka',
+            'meta_description' => 'Trusted elderly home care services in Dhaka.',
+            'content_body' => "## Complete Guide\n\nTrusted care.",
+            'word_count' => 8,
+            'search_intent' => 'commercial',
+            'category' => 'Elder Care',
+            'tags' => ['elder care'],
+            'banner_image_data' => $fakePngDataUri,
+            'status' => ContentArticle::STATUS_APPROVED,
+            'version' => 1,
+        ]);
+
+        // Mismatched www. login_url + /admin/login (which 404s on CareMate BD) vs apex blog_post_url
+        WebsiteIntegration::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'provider' => WebsiteIntegration::PROVIDER_CUSTOM_WEBHOOK,
+            'status' => WebsiteIntegration::STATUS_PENDING,
+            'encrypted_credentials' => [
+                'auth_type' => 'admin_login',
+                'username' => 'contact@carematebd.com',
+                'password' => 'CareMateSecret!',
+                'login_url' => 'https://www.carematebd.com/admin/login',
+                'blog_post_url' => 'https://carematebd.com/admin/blogs',
+            ],
+        ]);
+
+        Http::fake([
+            'https://carematebd.com/admin/login' => Http::response('Not Found', 404),
+            'https://carematebd.com/login' => Http::sequence()
+                ->push('<form method="POST" action="https://carematebd.com/login"><input type="hidden" name="_token" value="tok_1"><input name="email"><input type="password" name="password"></form>', 200)
+                ->push('<html><body>Welcome Admin Dashboard</body></html>', 200),
+            'https://carematebd.com/admin/blogs/create' => Http::response(
+                '<form method="POST" action="https://carematebd.com/admin/blogs">'
+                . '<input type="hidden" name="_token" value="tok_2">'
+                . '<select name="category_id"><option value="3">Elder Care</option></select>'
+                . '<input type="file" name="cover_photo">'
+                . '</form>',
+                200
+            ),
+            'https://carematebd.com/admin/blogs' => Http::response([
+                'id' => 91,
+                'url' => 'https://carematebd.com/blog/elderly-home-care-in-dhaka',
+            ], 201),
+        ]);
+
+        $pubRes = $this->actingAs($this->owner)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/content/articles/{$article->id}/publish", [
+                'permission_granted' => true,
+                'channel' => 'custom_webhook',
+                'publish_status' => 'publish',
+                'include_schema' => true,
+                'upload_banner' => true,
+            ]);
+
+        $pubRes->assertStatus(201)
+            ->assertJsonPath('data.success', true)
+            ->assertJsonPath('data.remote_post_id', '91')
+            ->assertJsonPath('data.published_url', 'https://carematebd.com/blog/elderly-home-care-in-dhaka');
+    }
+
+    public function test_admin_panel_login_surfaces_exact_credential_error_instead_of_401(): void
+    {
+        $article = ContentArticle::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'created_by' => $this->owner->id,
+            'title' => 'Nursing Care Test',
+            'slug' => 'nursing-care-test',
+            'target_keyword' => 'nursing care',
+            'content_body' => '## Guide',
+            'word_count' => 2,
+            'status' => ContentArticle::STATUS_APPROVED,
+            'version' => 1,
+        ]);
+
+        WebsiteIntegration::create([
+            'organization_id' => $this->org->id,
+            'website_id' => $this->website->id,
+            'provider' => WebsiteIntegration::PROVIDER_CUSTOM_WEBHOOK,
+            'status' => WebsiteIntegration::STATUS_PENDING,
+            'encrypted_credentials' => [
+                'auth_type' => 'admin_login',
+                'username' => 'contact@carematebd.com',
+                'password' => 'WrongPassword!',
+                'login_url' => 'https://carematebd.com/login',
+                'blog_post_url' => 'https://carematebd.com/admin/blogs',
+            ],
+        ]);
+
+        Http::fake([
+            'https://carematebd.com/login' => Http::sequence()
+                ->push('<form method="POST" action="https://carematebd.com/login"><input type="hidden" name="_token" value="tok_1"><input name="email"><input type="password" name="password"></form>', 200)
+                ->push('<form method="POST" action="https://carematebd.com/login"><span class="form-error">The provided credentials do not match our records.</span><input type="password" name="password"></form>', 200),
+        ]);
+
+        $pubRes = $this->actingAs($this->owner)
+            ->withHeaders($this->headers())
+            ->postJson("/api/v1/content/articles/{$article->id}/publish", [
+                'permission_granted' => true,
+                'channel' => 'custom_webhook',
+                'publish_status' => 'publish',
+                'include_schema' => false,
+                'upload_banner' => false,
+            ]);
+
+        $pubRes->assertStatus(422);
+        $this->assertStringContainsString('The provided credentials do not match our records.', (string) $pubRes->json('error.message'));
+    }
 }

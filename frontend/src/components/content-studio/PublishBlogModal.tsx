@@ -57,8 +57,9 @@ export function PublishBlogModal({
   const [showAdminConnect, setShowAdminConnect] = useState(connectedChannels.length === 0);
   const [adminUsername, setAdminUsername] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
-  const [adminLoginUrl, setAdminLoginUrl] = useState(`https://${website.domain}/admin/login`);
-  const [adminBlogPostUrl, setAdminBlogPostUrl] = useState(`https://${website.domain}/admin/blogs`);
+  const canonicalHost = website.domain.replace(/^www\./i, '');
+  const [adminLoginUrl, setAdminLoginUrl] = useState(`https://${canonicalHost}/login`);
+  const [adminBlogPostUrl, setAdminBlogPostUrl] = useState(`https://${canonicalHost}/admin/blogs`);
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
   const [adminSaveMsg, setAdminSaveMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [showFieldGuide, setShowFieldGuide] = useState(false);

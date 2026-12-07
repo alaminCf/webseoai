@@ -8,6 +8,7 @@ use App\Models\CrawledPage;
 use App\Models\Website;
 use App\Models\WebsiteIntegration;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Cookie\SetCookie;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -626,23 +627,43 @@ class BlogPublishingService
             }
 
             // CASE B: Standard Web Admin Panel Login (Laravel Blade / PHP Session + CSRF CookieJar)
+            // 1) Align www. vs apex host between login_url & blog_post_url so host-only session cookies ALWAYS match!
+            if ($blogPostUrl !== '') {
+                $loginUrl = $this->alignWwwHost($loginUrl, $blogPostUrl);
+            }
+
             $sessionClient = fn () => Http::withOptions(['cookies' => $cookieJar, 'allow_redirects' => ['max' => 5, 'track_redirects' => true]])
                 ->withHeaders(['User-Agent' => $ua])
                 ->timeout(20);
 
-            // Step 1: Load login page & extract CSRF token + form action URL
+            // Step 1: Load login page (with automatic /admin/login 404 -> /login fallback!)
             $getLogin = $sessionClient()->get($loginUrl);
+            if ($getLogin->status() === 404 && preg_match('#/admin/login/?$#i', $loginUrl)) {
+                $fallbackLoginUrl = preg_replace('#/admin/login/?$#i', '/login', $loginUrl);
+                $fallbackRes = $sessionClient()->get($fallbackLoginUrl);
+                if ($fallbackRes->successful()) {
+                    $loginUrl = $fallbackLoginUrl;
+                    $getLogin = $fallbackRes;
+                }
+            }
             if (!$getLogin->successful()) {
                 return ['success' => false, 'error' => "Could not open Admin Login page ({$loginUrl}) — HTTP {$getLogin->status()}."];
             }
+            $this->mirrorCookiesAcrossWwwVariants($cookieJar);
+
             $loginHtml = $getLogin->body();
             $csrfToken = $this->extractCsrfToken($loginHtml, $cookieJar);
             $loginAction = $this->extractFormAction($loginHtml, $loginUrl, 'login') ?: $loginUrl;
+            if ($blogPostUrl !== '') {
+                $loginAction = $this->alignWwwHost($loginAction, $blogPostUrl);
+            }
+            $loginOrigin = $this->extractOrigin($loginAction);
 
             $loginPayload = [
                 'email' => $username,
                 'username' => $username,
                 'password' => $password,
+                'remember' => '1',
             ];
             if ($csrfToken !== '') {
                 $loginPayload['_token'] = $csrfToken;
@@ -651,49 +672,84 @@ class BlogPublishingService
             $postLogin = $sessionClient()
                 ->asForm()
                 ->withHeaders(array_filter([
+                    'Origin' => $loginOrigin ?: null,
                     'Referer' => $loginUrl,
                     'X-CSRF-TOKEN' => $csrfToken ?: null,
                 ]))
                 ->post($loginAction, $loginPayload);
 
-            $postLoginBody = strtolower($postLogin->body());
+            $this->mirrorCookiesAcrossWwwVariants($cookieJar);
+            $postLoginHtml = $postLogin->body();
+            $postLoginBody = strtolower($postLoginHtml);
+            $postLoginFinalUrl = $this->resolveEffectiveUrl($postLogin, $loginAction);
+            $extractedLoginErr = $this->extractHtmlErrorMessage($postLoginHtml);
+
             if (
                 in_array($postLogin->status(), [401, 403, 419, 422], true)
-                || str_contains($postLoginBody, 'these credentials do not match')
+                || str_contains($postLoginBody, 'do not match')
                 || str_contains($postLoginBody, 'invalid email or password')
                 || str_contains($postLoginBody, 'invalid credentials')
+                || str_contains($postLoginBody, 'incorrect password')
+                || $this->isLoginPageHtml($postLoginHtml, $postLoginFinalUrl)
             ) {
-                return ['success' => false, 'error' => 'Website Admin Panel rejected the username/email or password. Check credentials in My Websites → Integrations.'];
+                $reason = $extractedLoginErr !== ''
+                    ? $extractedLoginErr
+                    : 'Invalid email/password or login form rejected credentials';
+                return [
+                    'success' => false,
+                    'error' => "Website Admin Login failed ({$loginAction}): {$reason}. Please check Admin Login URL, Email, and Password in Connect Website Admin Login.",
+                ];
             }
 
-            // Step 2: Resolve Admin Blog Create / Store Endpoint & fetch fresh CSRF token
+            // Step 2: Resolve Admin Blog Create / Store Endpoint & harvest fresh post-login CSRF + dynamic form schema
             $candidateStoreUrl = $blogPostUrl;
-            $freshCsrf = $this->extractCsrfToken($postLogin->body(), $cookieJar) ?: $csrfToken;
+            $freshCsrf = $this->extractCsrfToken($postLoginHtml, $cookieJar) ?: $csrfToken;
+            $formHtml = '';
+            $formPageUrl = $loginAction;
 
             if ($candidateStoreUrl === '') {
                 // Auto-discover common Laravel/Admin blog routes
-                foreach (["{$siteUrl}/admin/blogs/create", "{$siteUrl}/admin/blog/create", "{$siteUrl}/admin/posts/create", "{$siteUrl}/admin/blogs"] as $probe) {
+                $baseOrigin = $this->extractOrigin($loginUrl) ?: $siteUrl;
+                foreach (["{$baseOrigin}/admin/blogs/create", "{$baseOrigin}/admin/blog/create", "{$baseOrigin}/admin/posts/create", "{$baseOrigin}/admin/blogs"] as $probe) {
                     $pRes = $sessionClient()->get($probe);
-                    if ($pRes->successful() && !str_contains(strtolower($pRes->body()), 'name="password"')) {
-                        $discoveredAction = $this->extractFormAction($pRes->body(), $probe, 'blog');
+                    $this->mirrorCookiesAcrossWwwVariants($cookieJar);
+                    $pFinal = $this->resolveEffectiveUrl($pRes, $probe);
+                    if ($pRes->successful() && !$this->isLoginPageHtml($pRes->body(), $pFinal)) {
+                        $formHtml = $pRes->body();
+                        $formPageUrl = $pFinal;
+                        $discoveredAction = $this->extractFormAction($formHtml, $probe, 'blog');
                         $candidateStoreUrl = $discoveredAction ?: preg_replace('#/create/?$#i', '', $probe);
-                        $freshCsrf = $this->extractCsrfToken($pRes->body(), $cookieJar) ?: $freshCsrf;
+                        $freshCsrf = $this->extractCsrfToken($formHtml, $cookieJar) ?: $freshCsrf;
                         break;
                     }
                 }
             } else {
-                // Fetch create/list page to harvest exact CSRF token (and form action if user gave /create URL)
+                // Fetch create/list page to harvest fresh post-login CSRF token & confirm authenticated admin session
                 $csrfFetchUrl = str_ends_with(rtrim($candidateStoreUrl, '/'), '/create')
                     ? $candidateStoreUrl
                     : rtrim($candidateStoreUrl, '/') . '/create';
                 $formPage = $sessionClient()->get($csrfFetchUrl);
+                $this->mirrorCookiesAcrossWwwVariants($cookieJar);
+                $formFinalUrl = $this->resolveEffectiveUrl($formPage, $csrfFetchUrl);
+
                 if (!$formPage->successful()) {
                     $formPage = $sessionClient()->get($candidateStoreUrl);
+                    $this->mirrorCookiesAcrossWwwVariants($cookieJar);
+                    $formFinalUrl = $this->resolveEffectiveUrl($formPage, $candidateStoreUrl);
                 }
+
                 if ($formPage->successful()) {
-                    $freshCsrf = $this->extractCsrfToken($formPage->body(), $cookieJar) ?: $freshCsrf;
+                    if ($this->isLoginPageHtml($formPage->body(), $formFinalUrl)) {
+                        return [
+                            'success' => false,
+                            'error' => "Logged into {$loginAction}, but accessing {$candidateStoreUrl} redirected back to Login ({$formFinalUrl}). Verify that `{$username}` has Admin role and that Login URL & Blog Post URL use the same domain.",
+                        ];
+                    }
+                    $formHtml = $formPage->body();
+                    $formPageUrl = $formFinalUrl;
+                    $freshCsrf = $this->extractCsrfToken($formHtml, $cookieJar) ?: $freshCsrf;
                     if (str_ends_with(rtrim($candidateStoreUrl, '/'), '/create')) {
-                        $formAction = $this->extractFormAction($formPage->body(), $candidateStoreUrl, 'blog');
+                        $formAction = $this->extractFormAction($formHtml, $candidateStoreUrl, 'blog');
                         $candidateStoreUrl = $formAction ?: preg_replace('#/create/?$#i', '', $candidateStoreUrl);
                     }
                 }
@@ -708,32 +764,60 @@ class BlogPublishingService
 
             // Step 3: Submit Multipart Blog Post (HTML + SEO Meta + Schema + Branded 1200x630 Banner PNG!)
             $fields = $this->buildAdminBlogFields($article, $slug, $htmlBody, $publishStatus, $tagsCsv, $brandKit, $uploadBanner);
+            if ($formHtml !== '') {
+                $fields = $this->adaptFieldsToAdminForm($fields, $formHtml, $publishStatus, (string) ($article->category ?? ''));
+            }
             if ($freshCsrf !== '') {
                 $fields['_token'] = $freshCsrf;
             }
 
+            $storeOrigin = $this->extractOrigin($candidateStoreUrl);
             $pubReq = $sessionClient()->withHeaders(array_filter([
-                'Referer' => $candidateStoreUrl,
+                'Origin' => $storeOrigin ?: null,
+                'Referer' => $formPageUrl ?: $candidateStoreUrl,
                 'X-CSRF-TOKEN' => $freshCsrf ?: null,
                 'Accept' => 'application/json, text/html, */*',
             ]));
 
             if ($decodedBanner !== null) {
                 $fileName = "{$slug}-banner.{$decodedBanner['ext']}";
-                $pubReq = $pubReq
-                    ->attach('image', $decodedBanner['binary'], $fileName)
-                    ->attach('featured_image', $decodedBanner['binary'], $fileName)
-                    ->attach('banner', $decodedBanner['binary'], $fileName);
+                $fileInputs = array_unique(array_merge(
+                    ['image', 'featured_image', 'banner', 'cover_image', 'thumbnail'],
+                    $formHtml !== '' ? $this->extractFileInputNames($formHtml) : []
+                ));
+                foreach ($fileInputs as $inputName) {
+                    $pubReq = $pubReq->attach($inputName, $decodedBanner['binary'], $fileName);
+                }
             } else {
                 $pubReq = $pubReq->asForm();
             }
 
             $pubRes = $pubReq->post($candidateStoreUrl, $fields);
+            $pubFinalUrl = $this->resolveEffectiveUrl($pubRes, $candidateStoreUrl);
 
             if ($pubRes->status() >= 400) {
+                $msg = (string) ($pubRes->json('message') ?? '');
+                $validationErrors = $pubRes->json('errors');
+                if (is_array($validationErrors) && !empty($validationErrors)) {
+                    $flat = [];
+                    foreach ($validationErrors as $field => $errs) {
+                        $flat[] = $field . ': ' . (is_array($errs) ? implode(', ', $errs) : (string) $errs);
+                    }
+                    $msg = trim($msg . ' (' . implode(' | ', $flat) . ')');
+                }
+                if ($msg === '') {
+                    $msg = $this->extractHtmlErrorMessage($pubRes->body()) ?: strip_tags($pubRes->body());
+                }
                 return [
                     'success' => false,
-                    'error' => "Admin Panel Blog Post endpoint ({$candidateStoreUrl}) returned HTTP {$pubRes->status()}: " . mb_substr(strip_tags((string) ($pubRes->json('message') ?? $pubRes->body())), 0, 240),
+                    'error' => "Admin Panel Blog Post endpoint ({$candidateStoreUrl}) returned HTTP {$pubRes->status()}: " . mb_substr($msg, 0, 320),
+                ];
+            }
+
+            if ($this->isLoginPageHtml($pubRes->body(), $pubFinalUrl)) {
+                return [
+                    'success' => false,
+                    'error' => "Admin Panel redirected the blog publish request back to Login ({$pubFinalUrl}). Check Admin role permissions for `{$username}`.",
                 ];
             }
 
@@ -845,6 +929,181 @@ class BlogPublishingService
             }
         }
         return $best;
+    }
+
+    /**
+     * Align `www.` vs apex host between two URLs pointing at the same domain so host-only
+     * session cookies (e.g. Laravel `caremate-bd-session`) are ALWAYS sent on subsequent requests.
+     */
+    private function alignWwwHost(string $url, string $referenceUrl): string
+    {
+        $u = parse_url($url);
+        $r = parse_url($referenceUrl);
+        $uHost = strtolower((string) ($u['host'] ?? ''));
+        $rHost = strtolower((string) ($r['host'] ?? ''));
+
+        if ($uHost === '' || $rHost === '' || $uHost === $rHost) {
+            return $url;
+        }
+
+        $uApex = preg_replace('/^www\./i', '', $uHost);
+        $rApex = preg_replace('/^www\./i', '', $rHost);
+        if ($uApex !== $rApex) {
+            return $url;
+        }
+
+        $scheme = $r['scheme'] ?? ($u['scheme'] ?? 'https');
+        $port = isset($u['port']) ? ':' . $u['port'] : '';
+        $path = $u['path'] ?? '';
+        $query = isset($u['query']) ? '?' . $u['query'] : '';
+        return "{$scheme}://{$r['host']}{$port}{$path}{$query}";
+    }
+
+    private function extractOrigin(string $url): string
+    {
+        $p = parse_url($url);
+        if (empty($p['host'])) {
+            return '';
+        }
+        $scheme = $p['scheme'] ?? 'https';
+        $port = isset($p['port']) ? ':' . $p['port'] : '';
+        return "{$scheme}://{$p['host']}{$port}";
+    }
+
+    /**
+     * Duplicate host-only session/CSRF cookies across `domain.com` and `www.domain.com`
+     * so mid-flow redirects between www and apex never lose authentication.
+     */
+    private function mirrorCookiesAcrossWwwVariants(CookieJar $cookieJar): void
+    {
+        $existing = $cookieJar->toArray();
+        foreach ($existing as $cookieData) {
+            $domain = ltrim((string) ($cookieData['Domain'] ?? ''), '.');
+            if ($domain === '' || !str_contains($domain, '.')) {
+                continue;
+            }
+            $altDomain = str_starts_with(strtolower($domain), 'www.')
+                ? substr($domain, 4)
+                : 'www.' . $domain;
+
+            $clone = $cookieData;
+            $clone['Domain'] = $altDomain;
+            $cookieJar->setCookie(new SetCookie($clone));
+        }
+    }
+
+    private function resolveEffectiveUrl($response, string $fallback): string
+    {
+        if (method_exists($response, 'effectiveUri') && $response->effectiveUri()) {
+            return (string) $response->effectiveUri();
+        }
+        $history = $response->header('X-Guzzle-Redirect-History');
+        if (is_string($history) && trim($history) !== '') {
+            $parts = array_filter(array_map('trim', explode(',', $history)));
+            if (!empty($parts)) {
+                return (string) end($parts);
+            }
+        }
+        return $fallback;
+    }
+
+    private function isLoginPageHtml(string $html, string $effectiveUrl): bool
+    {
+        $lower = strtolower($html);
+        $hasPasswordInput = (bool) preg_match('/<input[^>]+name=["\']password["\']/i', $html)
+            || (bool) preg_match('/<input[^>]+type=["\']password["\']/i', $html);
+
+        if (!$hasPasswordInput) {
+            return false;
+        }
+
+        $path = strtolower((string) (parse_url($effectiveUrl, PHP_URL_PATH) ?? ''));
+        if (preg_match('#/(login|signin|sign-in|admin/login)/?$#i', $path)) {
+            return true;
+        }
+
+        // Also detect login form by its <form action=".../login">
+        return (bool) preg_match('/<form[^>]+action=["\'][^"\']*\/login["\']/i', $lower);
+    }
+
+    private function extractHtmlErrorMessage(string $html): string
+    {
+        $patterns = [
+            '/<(?:span|div|p|li)[^>]+class=["\'][^"\']*(?:form-error|invalid-feedback|alert-danger|error-message|text-danger)[^"\']*["\'][^>]*>(.*?)<\/(?:span|div|p|li)>/is',
+        ];
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $html, $m)) {
+                $clean = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($m[1]), ENT_QUOTES)));
+                if ($clean !== '' && mb_strlen($clean) <= 220) {
+                    return $clean;
+                }
+            }
+        }
+        return '';
+    }
+
+    private function extractFileInputNames(string $html): array
+    {
+        $names = [];
+        if (preg_match_all('/<input[^>]+type=["\']file["\'][^>]*>/i', $html, $tags)) {
+            foreach ($tags[0] as $tag) {
+                if (preg_match('/name=["\']([a-zA-Z0-9_\-]+)["\']/i', $tag, $m)) {
+                    $names[] = $m[1];
+                }
+            }
+        }
+        return array_values(array_unique($names));
+    }
+
+    private function adaptFieldsToAdminForm(array $fields, string $formHtml, string $publishStatus, string $categoryName): array
+    {
+        $isLive = $publishStatus === 'publish';
+
+        // Match <select name="status"> option values if form uses specific enum strings (e.g. publish/published/active/1)
+        if (preg_match('/<select[^>]+name=["\']status["\'][^>]*>(.*?)<\/select>/is', $formHtml, $selMatch)) {
+            if (preg_match_all('/<option[^>]+value=["\']([^"\']*)["\'][^>]*>/i', $selMatch[1], $opts)) {
+                $values = array_values(array_filter(array_map('trim', $opts[1]), fn ($v) => $v !== ''));
+                $preferred = $isLive
+                    ? ['published', 'publish', 'active', 'live', '1']
+                    : ['draft', 'unpublished', 'inactive', '0'];
+                foreach ($preferred as $cand) {
+                    foreach ($values as $v) {
+                        if (strtolower($v) === $cand) {
+                            $fields['status'] = $v;
+                            break 2;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Match <select name="category_id"> if admin form requires a numeric/slug category_id
+        if (preg_match('/<select[^>]+name=["\']category_id["\'][^>]*>(.*?)<\/select>/is', $formHtml, $catSel)) {
+            if (preg_match_all('/<option[^>]+value=["\']([^"\']+)["\'][^>]*>(.*?)<\/option>/is', $catSel[1], $catOpts, PREG_SET_ORDER)) {
+                $matchedId = null;
+                $firstValidId = null;
+                $needle = strtolower(trim($categoryName));
+                foreach ($catOpts as $opt) {
+                    $val = trim($opt[1]);
+                    $label = strtolower(trim(strip_tags($opt[2])));
+                    if ($val === '') {
+                        continue;
+                    }
+                    if ($firstValidId === null) {
+                        $firstValidId = $val;
+                    }
+                    if ($needle !== '' && (str_contains($label, $needle) || str_contains($needle, $label))) {
+                        $matchedId = $val;
+                        break;
+                    }
+                }
+                if (($matchedId ?? $firstValidId) !== null) {
+                    $fields['category_id'] = $matchedId ?? $firstValidId;
+                }
+            }
+        }
+
+        return $fields;
     }
 
     /**
