@@ -457,6 +457,27 @@ export function SearchPerformanceView({
     }
   };
 
+  // 1-Click Instant Reuse from another website in the SAME workspace whose connected Google account already owns this domain
+  const handleReuseExisting = async () => {
+    if (!website || !status?.reusable_gsc_match) return;
+    setIsConnecting(true);
+    try {
+      const res = await api.post(`/websites/${website.id}/search-console/reuse`, {
+        source_website_id: status.reusable_gsc_match.source_website_id,
+      });
+      if (res.success) {
+        toast.success(`Linked ${status.reusable_gsc_match.matched_property} automatically! Syncing live Search Console data...`);
+        await loadData();
+      } else {
+        toast.error(res.error?.message || 'Could not auto-link Search Console property.');
+      }
+    } catch {
+      toast.error('Network error while linking Search Console property.');
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
   // Disconnect
   const handleDisconnect = async () => {
     if (!website) return;
@@ -634,52 +655,200 @@ export function SearchPerformanceView({
         </div>
       </div>
 
-      {/* Disconnected State Callout */}
+      {/* Disconnected State: Smart Guided Google Search Console Connect */}
       {!status?.connected && !isLoading && (
-        <div className="p-8 border border-zinc-800 rounded-2xl bg-zinc-950/60 text-center max-w-2xl mx-auto space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 mx-auto flex items-center justify-center">
-            <Globe className="w-6 h-6" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-zinc-100">Connect Google Search Console</h3>
-            <p className="text-xs text-zinc-400 mt-1 max-w-lg mx-auto">
-              Sync real search analytics, identify striking distance keywords, track CTR decay, and unlock Google URL inspection.
+        <div className="p-6 sm:p-8 border border-zinc-800 rounded-2xl bg-zinc-950/75 max-w-3xl mx-auto space-y-6 shadow-2xl">
+          {/* Header & Direct Clear Explanation */}
+          <div className="text-center space-y-2.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 mx-auto flex items-center justify-center">
+              <Globe className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-bold text-zinc-100">
+              Connect Google Search Console for{' '}
+              <span className="font-mono text-emerald-400">{website.domain}</span>
+            </h3>
+            <p className="text-xs sm:text-[13px] text-zinc-300 max-w-xl mx-auto leading-relaxed">
+              Simply sign in with the <strong className="text-white">Google account where {website.domain} is already connected in Google Search Console</strong> — once you connect that Google account here, its Search Console property and live search data will sync automatically.
             </p>
           </div>
-          <div className="pt-2">
+
+          {/* Instant 1-Click Workspace Auto-Link (if another website in workspace already connected this Google account!) */}
+          {status?.reusable_gsc_match && (
+            <div className="p-4 rounded-2xl bg-emerald-950/40 border border-emerald-500/45 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Sparkles className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-emerald-300">
+                    Instant 1-Click Auto-Connect Available!
+                  </div>
+                  <p className="text-xs text-zinc-200 leading-relaxed">
+                    Your Google account already connected to{' '}
+                    <strong className="text-white">{status.reusable_gsc_match.source_website_name}</strong>{' '}
+                    already has{' '}
+                    <code className="px-1.5 py-0.5 rounded bg-zinc-900 border border-emerald-500/30 text-emerald-300 font-mono text-[11px]">
+                      {status.reusable_gsc_match.matched_property}
+                    </code>{' '}
+                    verified in Google Search Console. Link it in 1 click without signing in again.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleReuseExisting}
+                disabled={isConnecting}
+                className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-bold shadow-lg transition whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{isConnecting ? 'Linking...' : 'Instant Connect GSC'}</span>
+              </button>
+            </div>
+          )}
+
+          {/* 3-Step Clear Visual Instructions */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-left">
+            <div className="p-4 rounded-xl bg-zinc-900/70 border border-zinc-800/90 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[11px] font-bold flex items-center justify-center shrink-0">
+                  1
+                </span>
+                <span className="text-xs font-bold text-zinc-100">Pick Your GSC Google Account</span>
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Choose the exact Gmail / Google Workspace account that already manages{' '}
+                <strong className="text-zinc-200">{website.domain}</strong> in Search Console{' '}
+                <span className="text-zinc-500">(can be different from your Web SEO AI login email)</span>.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-zinc-900/70 border border-zinc-800/90 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-cyan-400 text-[11px] font-bold flex items-center justify-center shrink-0">
+                  2
+                </span>
+                <span className="text-xs font-bold text-zinc-100">Allow Read-Only Access</span>
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                On Google&apos;s consent screen, check{' '}
+                <strong className="text-zinc-200">&ldquo;View Search Console data&rdquo;</strong> and click{' '}
+                <strong className="text-zinc-200">Continue</strong>. We never edit your site or GSC settings.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-zinc-900/70 border border-zinc-800/90 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-violet-500/15 border border-violet-500/40 text-violet-300 text-[11px] font-bold flex items-center justify-center shrink-0">
+                  3
+                </span>
+                <span className="text-xs font-bold text-zinc-100">Auto-Match &amp; Live Sync</span>
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Web SEO AI automatically detects{' '}
+                <code className="text-emerald-300 font-mono text-[10px]">sc-domain:{website.domain}</code>{' '}
+                and syncs real clicks, impressions, rankings, CTR &amp; URL indexing status.
+              </p>
+            </div>
+          </div>
+
+          {/* Primary Connect Button */}
+          <div className="flex flex-col items-center gap-3 pt-1">
             <button
               onClick={handleConnect}
               disabled={isConnecting}
-              className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-xl shadow transition"
+              className="inline-flex items-center justify-center gap-2.5 px-6 py-3 text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-xl shadow-lg shadow-emerald-950/40 transition"
             >
-              {isConnecting
-                ? 'Redirecting to Google...'
-                : status?.oauth_mode === 'live'
-                  ? 'Continue with Google Search Console'
-                  : 'Authorize via OAuth (webmasters.readonly)'}
+              <Link2 className="w-4 h-4" />
+              <span>
+                {isConnecting
+                  ? 'Redirecting to Google Account Picker...'
+                  : status?.oauth_mode === 'live'
+                    ? 'Continue with Google — Select Your GSC Account'
+                    : 'Authorize via OAuth (webmasters.readonly)'}
+              </span>
             </button>
+
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px]">
+              {status?.oauth_mode === 'live' ? (
+                <span className="text-emerald-400/90 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Live Google OAuth 2.0 active (Account Picker enabled)
+                </span>
+              ) : (
+                <span className="text-amber-400/90 flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5" />
+                  Sandbox mode active
+                </span>
+              )}
+              <span className="text-zinc-400 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-zinc-400" />
+                AES-256 encrypted • Read-only scope
+              </span>
+            </div>
           </div>
-          {status?.oauth_mode === 'live' ? (
-            <p className="text-[11px] text-emerald-400/90 flex items-center justify-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Live Google OAuth 2.0 is active. You will be redirected to Google to grant read-only access.
-            </p>
-          ) : (
-            <p className="text-[11px] text-amber-400/90 flex items-center justify-center gap-1.5">
-              <Info className="w-3.5 h-3.5" />
-              Sandbox mode active (add GOOGLE_SEARCH_CONSOLE_CLIENT_ID &amp; SECRET in Vercel env vars for live Google OAuth).
-            </p>
-          )}
-          <p className="text-[11px] text-zinc-400 flex items-center justify-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-zinc-400" />
-            Tokens are stored with AES-256 envelope encryption. Only read-only search analytics scopes are requested.
-          </p>
+
+          {/* Pre-Flight Helper: Not in GSC yet? */}
+          <div className="p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
+            <div className="flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+              <div className="text-[11px] text-zinc-400 leading-relaxed">
+                <strong className="text-zinc-200">Don&apos;t have {website.domain} in Google Search Console yet?</strong>{' '}
+                Add and verify <span className="font-mono text-zinc-300">{website.domain}</span> in your Google Search Console first, then return here and sign in with that same Google account.
+              </div>
+            </div>
+            <a
+              href="https://search.google.com/search-console"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-semibold text-zinc-200 whitespace-nowrap shrink-0 transition"
+            >
+              <span>Open Google Search Console</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
         </div>
       )}
 
       {/* Connected Performance Dashboard */}
       {status?.connected && (
         <>
+          {/* Wrong Google Account / Unmatched Property Helper Banner */}
+          {!status.is_sandbox && !status.scope_missing && status.property_matched === false && (
+            <div className="p-4 bg-amber-950/35 border border-amber-500/40 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-amber-200">
+                    No Verified GSC Property Found for {website.domain} in This Google Account
+                  </div>
+                  <p className="text-xs text-amber-100/80 leading-relaxed">
+                    The Google account you connected doesn&apos;t have{' '}
+                    <strong className="text-white">{website.domain}</strong> verified in Google Search Console yet.
+                    Click <strong className="text-white">Switch Google Account</strong> to sign in with the Google account where{' '}
+                    <strong className="text-white">{website.domain}</strong> is already connected in GSC, or add it in Google Search Console first.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href="https://search.google.com/search-console"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <span>Open GSC</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={handleConnect}
+                  disabled={isConnecting}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold shadow transition whitespace-nowrap inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>{isConnecting ? 'Redirecting...' : 'Switch Google Account'}</span>
+                </button>
+              </div>
+            </div>
+          )}
           {/* Scope / Permission Missing Self-Healing Banner */}
           {(status.scope_missing ||
             (syncError && syncError.toLowerCase().includes('permission')) ||

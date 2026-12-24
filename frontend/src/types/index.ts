@@ -591,6 +591,12 @@ export interface SearchConsoleStatus {
   status: 'connected' | 'disconnected' | 'pending' | 'failed';
   selected_property: string | null;
   properties: Array<{ siteUrl: string; permissionLevel: string }>;
+  property_matched?: boolean;
+  reusable_gsc_match?: {
+    source_website_id: number;
+    source_website_name: string;
+    matched_property: string;
+  } | null;
   last_synced_at: string | null;
   last_error: string | null;
   scope_missing?: boolean;

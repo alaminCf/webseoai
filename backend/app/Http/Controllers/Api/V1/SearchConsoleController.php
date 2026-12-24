@@ -196,13 +196,24 @@ class SearchConsoleController extends Controller
                 || str_contains($lastErrLower, 'permission was not granted')
             );
 
+        $isConnected = $integration && $integration->status === WebsiteIntegration::STATUS_CONNECTED;
+        $properties = is_array($integration?->metadata['properties'] ?? null) ? $integration->metadata['properties'] : [];
+        $propertyMatched = $isConnected
+            ? ($isSandbox || $this->gscService->findMatchingVerifiedProperty($website, $properties) !== null)
+            : false;
+        $reusableMatch = !$isConnected
+            ? $this->gscService->findReusableWorkspaceGscMatch($website)
+            : null;
+
         return response()->json([
             'success' => true,
             'data' => [
-                'connected' => $integration && $integration->status === WebsiteIntegration::STATUS_CONNECTED,
+                'connected' => $isConnected,
                 'status' => $integration ? $integration->status : WebsiteIntegration::STATUS_DISCONNECTED,
                 'selected_property' => $integration->metadata['selected_property'] ?? null,
-                'properties' => $integration->metadata['properties'] ?? [],
+                'properties' => $properties,
+                'property_matched' => $propertyMatched,
+                'reusable_gsc_match' => $reusableMatch,
                 'last_synced_at' => $integration ? $integration->last_synced_at : null,
                 'last_error' => $integration ? $integration->last_error : null,
                 'scope_missing' => $scopeMissing,
@@ -212,6 +223,41 @@ class SearchConsoleController extends Controller
                 'latest_sync_log' => $latestSync,
             ],
         ]);
+    }
+
+    /**
+     * 1-Click reuse an already connected Google Search Console account in the same workspace
+     * when it already holds a verified property matching this website's domain.
+     */
+    public function reuseExisting(Request $request, Website $website): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+
+        $validated = $request->validate([
+            'source_website_id' => 'required|integer',
+        ]);
+
+        try {
+            $integration = $this->gscService->reuseWorkspaceGscConnection($website, (int) $validated['source_website_id']);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Google Search Console property linked automatically from your workspace Google account.',
+                'data' => [
+                    'status' => $integration->status,
+                    'selected_property' => $integration->metadata['selected_property'] ?? null,
+                    'properties' => $integration->metadata['properties'] ?? [],
+                ],
+            ]);
+        } catch (Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'error' => [
+                    'code' => 'GSC_REUSE_FAILED',
+                    'message' => $e->getMessage(),
+                ],
+            ], 422);
+        }
     }
 
     /**

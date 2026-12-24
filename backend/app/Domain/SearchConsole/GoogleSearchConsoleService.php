@@ -231,6 +231,103 @@ class GoogleSearchConsoleService
     }
 
     /**
+     * Check if another website in the SAME organization already connected a live Google Search Console
+     * account that has a verified property matching this website's domain (1-click instant link!).
+     */
+    public function findReusableWorkspaceGscMatch(Website $website): ?array
+    {
+        $siblingIntegrations = WebsiteIntegration::with('website:id,name,domain')
+            ->where('organization_id', $website->organization_id)
+            ->where('website_id', '!=', $website->id)
+            ->where('provider', WebsiteIntegration::PROVIDER_GSC)
+            ->where('status', WebsiteIntegration::STATUS_CONNECTED)
+            ->orderByDesc('updated_at')
+            ->get();
+
+        foreach ($siblingIntegrations as $sibling) {
+            if (!empty($sibling->metadata['is_sandbox'])) {
+                continue;
+            }
+            $properties = is_array($sibling->metadata['properties'] ?? null) ? $sibling->metadata['properties'] : [];
+            if (empty($properties)) {
+                continue;
+            }
+            $matched = $this->findMatchingVerifiedProperty($website, $properties);
+            if ($matched !== null) {
+                return [
+                    'source_website_id' => $sibling->website_id,
+                    'source_website_name' => $sibling->website?->name ?: ($sibling->website?->domain ?: 'Workspace Site'),
+                    'matched_property' => $matched,
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Reuse a live Google Search Console OAuth connection from another website in the SAME organization
+     * when that Google account already owns a verified property for this website.
+     */
+    public function reuseWorkspaceGscConnection(Website $website, int $sourceWebsiteId): WebsiteIntegration
+    {
+        $source = WebsiteIntegration::where('organization_id', $website->organization_id)
+            ->where('website_id', $sourceWebsiteId)
+            ->where('provider', WebsiteIntegration::PROVIDER_GSC)
+            ->where('status', WebsiteIntegration::STATUS_CONNECTED)
+            ->first();
+
+        if (!$source || !empty($source->metadata['is_sandbox'])) {
+            throw new Exception('No live Google Search Console connection found on the source website.');
+        }
+
+        $creds = $source->getDecryptedCredentials();
+        if (empty($creds['access_token'])) {
+            throw new Exception('Stored Google OAuth credentials could not be reused. Please connect via Google.');
+        }
+
+        $properties = is_array($source->metadata['properties'] ?? null) ? $source->metadata['properties'] : [];
+        $matchedProperty = $this->findMatchingVerifiedProperty($website, $properties);
+        if ($matchedProperty === null) {
+            throw new Exception("The connected Google account does not have a verified property matching {$website->domain}.");
+        }
+
+        $integration = WebsiteIntegration::updateOrCreate(
+            [
+                'website_id' => $website->id,
+                'provider' => WebsiteIntegration::PROVIDER_GSC,
+            ],
+            [
+                'organization_id' => $website->organization_id,
+                'encrypted_credentials' => $creds,
+                'status' => WebsiteIntegration::STATUS_CONNECTED,
+                'last_error' => null,
+                'metadata' => [
+                    'account_connected' => true,
+                    'is_sandbox' => false,
+                    'connected_at' => now()->toIso8601String(),
+                    'reused_from_website_id' => $sourceWebsiteId,
+                    'selected_property' => $matchedProperty,
+                    'properties' => $properties,
+                    'scope' => $source->metadata['scope'] ?? 'https://www.googleapis.com/auth/webmasters.readonly',
+                ],
+            ]
+        );
+
+        if (!$website->isVerified()) {
+            $website->update([
+                'verification_status' => Website::VERIFICATION_VERIFIED,
+                'verification_method' => 'google_search_console',
+                'verified_at' => now(),
+            ]);
+        }
+
+        $this->invalidateCache($website->id);
+
+        return $integration;
+    }
+
+    /**
      * Check if a connected GSC integration proves ownership of this website domain.
      * Returns the matched siteUrl or null if not verified in GSC.
      */
@@ -267,7 +364,7 @@ class GoogleSearchConsoleService
     /**
      * Match a website's domain against Google Search Console properties with owner/full permissions.
      */
-    private function findMatchingVerifiedProperty(Website $website, array $properties): ?string
+    public function findMatchingVerifiedProperty(Website $website, array $properties): ?string
     {
         $allowedLevels = ['siteOwner', 'siteFullUser'];
         foreach ($properties as $prop) {

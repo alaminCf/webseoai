@@ -229,6 +229,8 @@ Route::prefix('v1')->group(function () {
 
             // Phase 4: Google Search Console
             Route::get('/websites/{website}/search-console/connect', [SearchConsoleController::class, 'connect']);
+            Route::post('/websites/{website}/search-console/reuse', [SearchConsoleController::class, 'reuseExisting'])
+                ->middleware('org.role:seo_manager');
             Route::post('/websites/{website}/search-console/disconnect', [SearchConsoleController::class, 'disconnect'])
                 ->middleware('org.role:seo_manager');
             Route::get('/websites/{website}/search-console/status', [SearchConsoleController::class, 'status']);
