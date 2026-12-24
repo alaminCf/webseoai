@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Lock,
   Mail,
+  ArrowLeft,
   ArrowRight,
   User,
   Building2,
@@ -17,8 +18,13 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
-export function AuthView() {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+interface AuthViewProps {
+  initialMode?: 'login' | 'register';
+  onBackToHome?: () => void;
+}
+
+export function AuthView({ initialMode = 'login', onBackToHome }: AuthViewProps = {}) {
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [name, setName] = useState('');
   const [orgName, setOrgName] = useState('');
   const [email, setEmail] = useState('');
@@ -105,6 +111,18 @@ export function AuthView() {
 
   return (
     <div className="min-h-screen bg-black text-zinc-100 flex flex-col justify-center items-center p-4 sm:p-6 relative">
+      {onBackToHome && (
+        <div className="fixed top-4 left-4 z-20">
+          <button
+            type="button"
+            onClick={onBackToHome}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-xs font-semibold text-zinc-300 hover:text-zinc-100 transition shadow"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Home</span>
+          </button>
+        </div>
+      )}
       <div className="fixed top-4 right-4 z-20">
         <ThemeToggle variant="compact" />
       </div>

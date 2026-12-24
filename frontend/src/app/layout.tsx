@@ -4,8 +4,41 @@ import { Providers } from './providers';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://webseoai.techboloy.com'),
-  title: 'Web SEO AI — Enterprise AI-Powered SEO Automation Platform',
-  description: 'Multi-tenant SEO platform for Techboloy agency and client operations. Automated auditing, AI content generation, and approval workflows.',
+  title: {
+    default: 'Web SEO AI — Autonomous AI SEO Automation, Content Studio & Speed Lab',
+    template: '%s | Web SEO AI',
+  },
+  description:
+    'All-in-one AI-powered SEO automation platform for brands and agencies. Run deep technical SEO audits, dual-device Core Web Vitals speed scans, Google Search Console intelligence, AI blog & custom banner generation with 1-click publishing, and white-label reports.',
+  keywords: [
+    'AI SEO platform',
+    'SEO automation software',
+    'technical SEO audit tool',
+    'Core Web Vitals speed optimizer',
+    'AI blog writer with auto publish',
+    'Google Search Console analytics',
+    'SERP rank tracker',
+    'white-label SEO agency platform',
+    'Web SEO AI',
+    'Techboloy',
+  ],
+  authors: [{ name: 'Web SEO AI by Techboloy', url: 'https://webseoai.techboloy.com' }],
+  creator: 'Techboloy',
+  publisher: 'Web SEO AI',
+  alternates: {
+    canonical: 'https://webseoai.techboloy.com',
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+      'max-video-preview': -1,
+    },
+  },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },
@@ -17,9 +50,28 @@ export const metadata: Metadata = {
     apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
-    title: 'Web SEO AI — Enterprise AI-Powered SEO Automation Platform',
-    description: 'AI-powered SEO auditing, rank tracking, and autonomous blog publishing platform.',
-    images: [{ url: '/brand/webseoai-logo.png', width: 840, height: 280, alt: 'Web SEO AI Logo' }],
+    type: 'website',
+    locale: 'en_US',
+    url: 'https://webseoai.techboloy.com',
+    siteName: 'Web SEO AI',
+    title: 'Web SEO AI — Autonomous AI SEO Automation, Content Studio & Speed Lab',
+    description:
+      'Audit websites visually, optimize Mobile + Desktop Core Web Vitals, sync Google Search Console, generate SEO blog posts with custom topic banners, and publish in 1 click.',
+    images: [
+      {
+        url: '/brand/webseoai-logo.png',
+        width: 840,
+        height: 280,
+        alt: 'Web SEO AI — AI-Powered SEO Automation Platform',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Web SEO AI — Autonomous AI SEO Automation Platform',
+    description:
+      'All-in-one AI SEO auditing, dual-device speed lab, Search Console analytics, AI blog & banner studio, and 1-click CMS publishing.',
+    images: ['/brand/webseoai-logo.png'],
   },
 };
 

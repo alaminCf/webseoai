@@ -19,6 +19,7 @@ import { useToast } from '@/context/ToastContext';
 import { api } from '@/lib/api';
 import { Website } from '@/types';
 import { AuthView } from '@/components/AuthView';
+import { LandingPage } from '@/components/LandingPage';
 import { Sidebar } from '@/components/Sidebar';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { OverviewView } from '@/components/OverviewView';
@@ -57,6 +58,22 @@ export default function DashboardPage() {
   const [isLoadingWebsites, setIsLoadingWebsites] = useState<boolean>(false);
   const [showArchived, setShowArchived] = useState<boolean>(false);
   const [pendingRankKeyword, setPendingRankKeyword] = useState<string | null>(null);
+  const [authScreenMode, setAuthScreenMode] = useState<'login' | 'register' | null>(null);
+  const [hasSavedSession, setHasSavedSession] = useState<boolean>(false);
+
+  // Detect saved auth token or direct auth query params on client mount (keeps SSR/static HTML 100% SEO-indexable!)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (api.getToken()) {
+      setHasSavedSession(true);
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('auth_error') || params.get('auth') === 'login') {
+      setAuthScreenMode('login');
+    } else if (params.get('auth') === 'register') {
+      setAuthScreenMode('register');
+    }
+  }, []);
 
   // Handle OAuth redirect return params (e.g. /?tab=performance&gsc=connected&website_id=3)
   useEffect(() => {
@@ -135,7 +152,7 @@ export default function DashboardPage() {
     }
   }, [user, currentOrganization, showArchived, loadWebsites]);
 
-  if (authLoading) {
+  if (authLoading && hasSavedSession) {
     return (
       <div className="min-h-screen bg-black flex flex-col items-center justify-center text-zinc-400 gap-4">
         <img
@@ -152,7 +169,15 @@ export default function DashboardPage() {
   }
 
   if (!user) {
-    return <AuthView />;
+    if (authScreenMode) {
+      return (
+        <AuthView
+          initialMode={authScreenMode}
+          onBackToHome={() => setAuthScreenMode(null)}
+        />
+      );
+    }
+    return <LandingPage onOpenAuth={(mode) => setAuthScreenMode(mode)} />;
   }
 
   const handleArchive = async (websiteId: number) => {
