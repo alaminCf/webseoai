@@ -36,7 +36,7 @@ class WebsitePreviewService
             ];
         }
 
-        $cacheKey = 'website_live_preview:v1:' . sha1($normalizedUrl);
+        $cacheKey = 'website_live_preview:v2:' . sha1($normalizedUrl);
         if (!$forceRefresh) {
             $cached = Cache::get($cacheKey);
             if (is_array($cached)) {
@@ -288,23 +288,99 @@ class WebsitePreviewService
         return array_values(array_unique($items));
     }
 
+    /**
+     * Strict structural tech-stack detection (headers, asset paths, framework runtimes, <meta generator>).
+     * Never matches plain prose words like "WordPress" in portfolio/blog body copy.
+     */
     private function detectPlatform(string $html, array $headers): string
     {
         $lower = strtolower($html);
         $headerStr = strtolower(json_encode($headers) ?: '');
-        if (str_contains($lower, 'wp-content') || str_contains($lower, 'wp-includes') || str_contains($lower, 'wordpress')) {
-            return 'wordpress';
+
+        // 1. Next.js (App Router or Pages Router)
+        if (
+            str_contains($headerStr, 'next-router-state-tree')
+            || str_contains($headerStr, 'x-nextjs-')
+            || str_contains($headerStr, 'next.js')
+            || str_contains($lower, '/_next/static/')
+            || str_contains($lower, '__next_data__')
+            || str_contains($lower, 'self.__next_f')
+            || str_contains($lower, 'data-precedence="next"')
+        ) {
+            return 'Next.js';
         }
-        if (str_contains($lower, 'cdn.shopify.com') || str_contains($headerStr, 'x-shopid')) {
-            return 'shopify';
+
+        // 2. Nuxt
+        if (str_contains($lower, '/_nuxt/') || str_contains($lower, '__nuxt__')) {
+            return 'Nuxt';
         }
-        if (str_contains($lower, '__next_data__') || str_contains($lower, '/_next/static')) {
-            return 'nextjs';
+
+        // 3. WordPress (strict asset/generator/API signatures only)
+        if (
+            str_contains($lower, '/wp-content/')
+            || str_contains($lower, '/wp-includes/')
+            || str_contains($headerStr, 'wp-json')
+            || preg_match('/<meta[^>]+name=["\']generator["\'][^>]+content=["\'][^"\']*wordpress/i', $html)
+        ) {
+            return 'WordPress';
         }
-        if (str_contains($headerStr, 'laravel') || str_contains($lower, 'csrf-token') && str_contains($headerStr, '-session')) {
-            return 'laravel';
+
+        // 4. Shopify
+        if (
+            str_contains($lower, 'cdn.shopify.com')
+            || str_contains($lower, 'shopify.theme')
+            || str_contains($headerStr, 'x-shopid')
+        ) {
+            return 'Shopify';
         }
-        return 'custom';
+
+        // 5. Laravel (Blade / Livewire / Inertia / Sanctum session cookies)
+        if (
+            str_contains($headerStr, 'laravel_session')
+            || (str_contains($headerStr, 'xsrf-token') && str_contains($headerStr, '-session='))
+            || str_contains($lower, 'livewire')
+            || (str_contains($lower, 'name="csrf-token"') && str_contains($headerStr, 'xsrf-token'))
+        ) {
+            return 'Laravel';
+        }
+
+        // 6. Webflow / Wix / Squarespace / Ghost
+        if (str_contains($lower, 'data-wf-site=') || preg_match('/<meta[^>]+generator[^>]+webflow/i', $html)) {
+            return 'Webflow';
+        }
+        if (str_contains($lower, 'static.wixstatic.com') || preg_match('/<meta[^>]+generator[^>]+wix/i', $html)) {
+            return 'Wix';
+        }
+        if (str_contains($lower, 'static1.squarespace.com')) {
+            return 'Squarespace';
+        }
+        if (preg_match('/<meta[^>]+generator[^>]+ghost/i', $html)) {
+            return 'Ghost';
+        }
+
+        // 7. Astro / SvelteKit / Angular / React / Vue
+        if (str_contains($lower, '/_astro/') || str_contains($lower, '<astro-island')) {
+            return 'Astro';
+        }
+        if (str_contains($lower, '/_app/immutable/') || str_contains($lower, '__sveltekit')) {
+            return 'SvelteKit';
+        }
+        if (str_contains($lower, 'ng-version="')) {
+            return 'Angular';
+        }
+        if (str_contains($lower, 'data-reactroot') || (str_contains($lower, 'id="root"') && str_contains($lower, 'type="module"'))) {
+            return 'React / Vite';
+        }
+        if (str_contains($lower, 'data-v-') && str_contains($lower, 'id="app"')) {
+            return 'Vue.js';
+        }
+
+        // 8. PHP / Static HTML5
+        if (str_contains($headerStr, 'php/')) {
+            return 'PHP';
+        }
+
+        return 'Custom Web';
     }
 
     private function resolveUrl(?string $raw, string $baseUrl): ?string

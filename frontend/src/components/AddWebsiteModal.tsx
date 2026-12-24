@@ -129,9 +129,10 @@ export function AddWebsiteModal({ isOpen, onClose, onSuccess }: AddWebsiteModalP
               scanning={isSubmitting}
               scanLabel={isSubmitting ? `Connecting ${domain || targetUrl.trim()}...` : undefined}
               onPreviewLoaded={(data) => {
-                if (data.platform_detected === 'wordpress' || data.platform_detected === 'shopify') {
-                  setPlatform(data.platform_detected as Platform);
-                } else if (data.platform_detected === 'custom' || data.platform_detected === 'laravel' || data.platform_detected === 'nextjs') {
+                const detected = (data.platform_detected || '').toLowerCase();
+                if (detected === 'wordpress' || detected === 'shopify') {
+                  setPlatform(detected as Platform);
+                } else {
                   setPlatform('custom');
                 }
               }}

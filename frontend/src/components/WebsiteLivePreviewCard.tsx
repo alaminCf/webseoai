@@ -119,10 +119,19 @@ function ScaledHomepageFrame({
   const logicalW = device === 'desktop' ? 1440 : 390;
   const logicalH = device === 'desktop' ? 900 : 780;
 
+  // Reset iframe load state ONLY when target URL changes (NOT on Desktop <-> Mobile toggle,
+  // so switching to Mobile resizes the already-loaded live viewport instantaneously with zero hang!)
   useEffect(() => {
     setIframeLoaded(false);
     setShotFailed(false);
-  }, [preview?.final_url, preview?.screenshot_url, device]);
+  }, [preview?.final_url, preview?.screenshot_url]);
+
+  // Safety timeout: if an iframe loads silently without firing onLoad, reveal it cleanly after 4s
+  useEffect(() => {
+    if (!preview?.reachable || !preview?.iframe_allowed || iframeLoaded) return;
+    const t = setTimeout(() => setIframeLoaded(true), 4000);
+    return () => clearTimeout(t);
+  }, [preview?.reachable, preview?.iframe_allowed, preview?.final_url, iframeLoaded]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -154,7 +163,6 @@ function ScaledHomepageFrame({
           title={`${preview.domain} live homepage preview`}
           onLoad={() => setIframeLoaded(true)}
           sandbox="allow-same-origin allow-scripts"
-          loading="lazy"
           referrerPolicy="no-referrer"
           style={{
             width: `${logicalW}px`,
@@ -162,7 +170,7 @@ function ScaledHomepageFrame({
             transform: `scale(${scale})`,
             transformOrigin: 'top left',
           }}
-          className={`absolute top-0 left-0 border-0 bg-white transition-opacity duration-500 ${
+          className={`absolute top-0 left-0 border-0 bg-white transition-all duration-300 ${
             iframeLoaded ? 'opacity-100' : 'opacity-0'
           } ${interactive && !scanning ? 'pointer-events-auto' : 'pointer-events-none'}`}
         />
@@ -740,7 +748,7 @@ export function WebsiteLivePreviewCard({
             </span>
           )}
           {preview?.platform_detected && (
-            <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 uppercase">
+            <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-semibold">
               {preview.platform_detected}
             </span>
           )}

@@ -336,8 +336,11 @@ export function OnboardingWizardModal({
                     scanning={isLoading}
                     scanLabel={isLoading ? `Connecting ${websiteDomain.trim()} & syncing live telemetry...` : undefined}
                     onPreviewLoaded={(data) => {
-                      if (data.platform_detected === 'wordpress' || data.platform_detected === 'shopify') {
-                        setPlatform(data.platform_detected);
+                      const detected = (data.platform_detected || '').toLowerCase();
+                      if (detected === 'wordpress' || detected === 'shopify') {
+                        setPlatform(detected);
+                      } else {
+                        setPlatform('custom');
                       }
                       if (!businessName && data.title) {
                         const clean = data.title.split(/[|\-–—]/)[0]?.trim();
