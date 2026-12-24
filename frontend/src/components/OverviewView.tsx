@@ -25,6 +25,7 @@ import {
 import { Website, AiRecommendation, AuditRun } from '@/types';
 import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { WebsiteLivePreviewCard } from './WebsiteLivePreviewCard';
 
 interface OverviewViewProps {
   website: Website | null;
@@ -231,67 +232,87 @@ export function OverviewView({
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
-      {/* Top Banner / Welcome Context */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-zinc-900 via-zinc-900/90 to-zinc-950 border border-zinc-800/90 rounded-2xl p-6 shadow-xl">
-        <div>
-          <div className="flex items-center gap-2.5 mb-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-            <h1 className="text-xl font-bold text-zinc-100 flex items-center gap-2">
-              {website.name}
-              <span className="text-xs font-mono font-normal text-zinc-400 px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700">
-                {website.domain}
-              </span>
-            </h1>
-          </div>
-          <p className="text-xs text-zinc-400 flex items-center gap-2">
-            <span>Platform: <strong className="text-zinc-200 capitalize">{website.platform || 'Custom'}</strong></span>
-            <span>•</span>
-            <span>Verification: <strong className={isVerified ? 'text-emerald-400' : 'text-amber-400'}>{isVerified ? 'Ownership Verified' : 'Read-Only (Unverified)'}</strong></span>
-            {stats.lastAudit && (
-              <>
+      {/* Top Command Center Hero with Live Website Homepage Viewport */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch bg-gradient-to-br from-zinc-900 via-zinc-900/95 to-zinc-950 border border-zinc-800/90 rounded-2xl p-5 sm:p-6 shadow-xl">
+        <div className="xl:col-span-6 flex flex-col justify-between gap-5">
+          <div className="space-y-3">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              Connected Live Website
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold text-zinc-100 flex flex-wrap items-center gap-2.5">
+                {website.name}
+                <span className="text-xs font-mono font-normal text-zinc-400 px-2.5 py-0.5 rounded-lg bg-zinc-800 border border-zinc-700">
+                  {website.domain}
+                </span>
+              </h1>
+              <p className="text-xs text-zinc-400 flex flex-wrap items-center gap-2 mt-2">
+                <span>Platform: <strong className="text-zinc-200 capitalize">{website.platform || 'Custom'}</strong></span>
                 <span>•</span>
-                <span>Last Scan: <strong className="text-zinc-200">{new Date(stats.lastAudit.created_at).toLocaleDateString()}</strong></span>
-              </>
-            )}
-          </p>
+                <span>Verification: <strong className={isVerified ? 'text-emerald-400' : 'text-amber-400'}>{isVerified ? 'Ownership Verified' : 'Read-Only (Unverified)'}</strong></span>
+                {stats.lastAudit && (
+                  <>
+                    <span>•</span>
+                    <span>Last Scan: <strong className="text-zinc-200">{new Date(stats.lastAudit.created_at).toLocaleDateString()}</strong></span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={onRunAudit}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs shadow-md transition"
+            >
+              <Activity className="w-4 h-4" />
+              <span>Run New SEO Scan</span>
+            </button>
+            <button
+              onClick={() => onNavigate('speed_optimizer')}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-semibold rounded-xl text-xs transition"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Visual Speed Scan</span>
+            </button>
+            <button
+              onClick={() => onNavigate('live_traffic')}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-zinc-900/90 hover:bg-zinc-800 border border-emerald-500/30 text-emerald-400 font-semibold rounded-xl text-xs transition"
+              title="Open Real-Time Live Traffic & Country/Region Analytics"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+              <span>
+                {stats.liveTrackerActive
+                  ? `${stats.liveVisitorsNow} Live Now`
+                  : 'Live Traffic'}
+              </span>
+            </button>
+            <button
+              onClick={() => onNavigate('reports')}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-semibold rounded-xl text-xs transition"
+              title="Download Executive PDF & CSV SEO Reports"
+            >
+              <FileDown className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Reports</span>
+            </button>
+            <button
+              onClick={fetchOverviewData}
+              disabled={isLoading}
+              className="p-2.5 text-zinc-400 hover:text-zinc-200 bg-zinc-800/60 hover:bg-zinc-800 border border-zinc-700/60 rounded-xl transition text-xs flex items-center gap-1.5"
+              title="Refresh dashboard metrics"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-emerald-400' : ''}`} />
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            onClick={() => onNavigate('reports')}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-semibold rounded-xl text-xs transition"
-            title="Download Executive PDF & CSV SEO Reports"
-          >
-            <FileDown className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Reports (PDF/CSV)</span>
-          </button>
-          <button
-            onClick={() => onNavigate('live_traffic')}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-zinc-900/90 hover:bg-zinc-800 border border-emerald-500/30 text-emerald-400 font-semibold rounded-xl text-xs transition"
-            title="Open Real-Time Live Traffic & Country/Region Analytics"
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span>
-              {stats.liveTrackerActive
-                ? `${stats.liveVisitorsNow} Live Now`
-                : 'Live Traffic'}
-            </span>
-          </button>
-          <button
-            onClick={fetchOverviewData}
-            disabled={isLoading}
-            className="p-2.5 text-zinc-400 hover:text-zinc-200 bg-zinc-800/60 hover:bg-zinc-800 border border-zinc-700/60 rounded-xl transition text-xs flex items-center gap-1.5"
-            title="Refresh dashboard metrics"
-          >
-            <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-emerald-400' : ''}`} />
-          </button>
-          <button
-            onClick={onRunAudit}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-xl text-xs shadow-md transition"
-          >
-            <Activity className="w-4 h-4" />
-            <span>Run New SEO Scan</span>
-          </button>
+        {/* Live Interactive Website Homepage Viewport */}
+        <div className="xl:col-span-6">
+          <WebsiteLivePreviewCard
+            url={website.target_url || `https://${website.domain}`}
+            variant="hero"
+          />
         </div>
       </div>
 

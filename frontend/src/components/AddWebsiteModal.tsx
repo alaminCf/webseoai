@@ -5,6 +5,7 @@ import { X, Globe, Layers, CheckCircle2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Website, Platform } from '@/types';
 import { useToast } from '@/context/ToastContext';
+import { WebsiteLivePreviewCard } from './WebsiteLivePreviewCard';
 
 interface AddWebsiteModalProps {
   isOpen: boolean;
@@ -84,7 +85,7 @@ export function AddWebsiteModal({ isOpen, onClose, onSuccess }: AddWebsiteModalP
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
-      <div className="w-full max-w-lg bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+      <div className="w-full max-w-2xl bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-zinc-800">
           <div>
@@ -100,7 +101,7 @@ export function AddWebsiteModal({ isOpen, onClose, onSuccess }: AddWebsiteModalP
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-3 text-xs bg-rose-950/40 border border-rose-800/60 rounded-xl text-rose-300">
               {error}
@@ -120,6 +121,22 @@ export function AddWebsiteModal({ isOpen, onClose, onSuccess }: AddWebsiteModalP
               className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition"
             />
           </div>
+
+          {targetUrl.trim().includes('.') && (
+            <WebsiteLivePreviewCard
+              url={targetUrl}
+              variant="connect"
+              scanning={isSubmitting}
+              scanLabel={isSubmitting ? `Connecting ${domain || targetUrl.trim()}...` : undefined}
+              onPreviewLoaded={(data) => {
+                if (data.platform_detected === 'wordpress' || data.platform_detected === 'shopify') {
+                  setPlatform(data.platform_detected as Platform);
+                } else if (data.platform_detected === 'custom' || data.platform_detected === 'laravel' || data.platform_detected === 'nextjs') {
+                  setPlatform('custom');
+                }
+              }}
+            />
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

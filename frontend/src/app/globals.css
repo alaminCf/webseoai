@@ -129,3 +129,44 @@ body {
   font-family: Arial, Helvetica, sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
+
+/* ============================================================================
+   SUPER AI LIVE WEBSITE VIEWPORT & NEURAL SCANNER ANIMATIONS
+   ============================================================================ */
+@keyframes ai-scan-sweep {
+  0% {
+    top: -12%;
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    top: 102%;
+    opacity: 0;
+  }
+}
+
+@keyframes ai-hud-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.ai-scan-beam {
+  animation: ai-scan-sweep 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ai-scan-beam-delayed {
+  animation: ai-scan-sweep 2.4s cubic-bezier(0.4, 0, 0.2, 1) 0.65s infinite;
+}
+
+.ai-hud-pulse {
+  animation: ai-hud-pulse 1.8s ease-in-out infinite;
+}

@@ -19,6 +19,7 @@ import {
 import { api } from '@/lib/api';
 import { Website } from '@/types';
 import { useToast } from '@/context/ToastContext';
+import { WebsiteLivePreviewCard } from './WebsiteLivePreviewCard';
 
 interface OnboardingWizardModalProps {
   isOpen: boolean;
@@ -183,7 +184,7 @@ export function OnboardingWizardModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-zinc-950 border border-zinc-800 rounded-3xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="bg-zinc-950 border border-zinc-800 rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Modal Header & Stepper */}
         <div className="px-6 py-5 border-b border-zinc-800/80 flex items-center justify-between bg-zinc-900/40">
           <div className="flex items-center gap-3">
@@ -327,6 +328,25 @@ export function OnboardingWizardModal({
                   </div>
                 </div>
 
+                {/* Live AI Website Homepage Preview while typing & connecting */}
+                {websiteDomain.trim().includes('.') && (
+                  <WebsiteLivePreviewCard
+                    url={websiteDomain}
+                    variant="connect"
+                    scanning={isLoading}
+                    scanLabel={isLoading ? `Connecting ${websiteDomain.trim()} & syncing live telemetry...` : undefined}
+                    onPreviewLoaded={(data) => {
+                      if (data.platform_detected === 'wordpress' || data.platform_detected === 'shopify') {
+                        setPlatform(data.platform_detected);
+                      }
+                      if (!businessName && data.title) {
+                        const clean = data.title.split(/[|\-–—]/)[0]?.trim();
+                        if (clean && clean.length <= 50) setBusinessName(clean);
+                      }
+                    }}
+                  />
+                )}
+
                 <div>
                   <label className="block text-xs font-medium text-zinc-300 mb-1.5">
                     Platform Type
@@ -467,30 +487,42 @@ export function OnboardingWizardModal({
 
           {/* STEP 4: Scan Progress & Results Handoff */}
           {step === 4 && (
-            <div className="space-y-6 text-center py-4 animate-in fade-in duration-200">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mx-auto">
-                {scanStatus === 'running' ? (
-                  <Loader2 className="w-8 h-8 animate-spin" />
-                ) : scanStatus === 'completed' ? (
-                  <CheckCircle2 className="w-8 h-8 text-emerald-400" />
-                ) : (
-                  <AlertCircle className="w-8 h-8 text-amber-400" />
-                )}
-              </div>
+            <div className="space-y-5 text-center py-2 animate-in fade-in duration-200">
+              {createdWebsite && (
+                <div className="text-left">
+                  <WebsiteLivePreviewCard
+                    url={createdWebsite.target_url || `https://${createdWebsite.domain}`}
+                    variant="hero"
+                    scanning={scanStatus === 'running'}
+                    scanLabel={`AI Crawler scanning ${createdWebsite.domain} homepage, meta tags & links...`}
+                  />
+                </div>
+              )}
 
-              <div className="space-y-2 max-w-md mx-auto">
-                <h3 className="text-base font-bold text-zinc-100">
-                  {scanStatus === 'running'
-                    ? `Crawling & Auditing ${createdWebsite?.domain}...`
-                    : scanStatus === 'completed'
-                    ? 'Initial Audit Dispatched Successfully!'
-                    : 'Audit queued in background'}
-                </h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  {scanStatus === 'running'
-                    ? 'Dispatched asynchronous crawler engine. Checking robots.txt, discovering sitemap URLs, inspecting meta tags, and detecting technical bottlenecks.'
-                    : 'The crawler has begun processing your pages. You can now explore your Executive Dashboard or review the incoming findings in your SEO Action Plan.'}
-                </p>
+              <div className="flex items-center justify-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                  {scanStatus === 'running' ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : scanStatus === 'completed' ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                  ) : (
+                    <AlertCircle className="w-5 h-5 text-amber-400" />
+                  )}
+                </div>
+                <div className="text-left">
+                  <h3 className="text-sm font-bold text-zinc-100">
+                    {scanStatus === 'running'
+                      ? `Crawling & Auditing ${createdWebsite?.domain}...`
+                      : scanStatus === 'completed'
+                      ? 'Website Connected & Initial Audit Dispatched!'
+                      : 'Website Connected — Audit Queued'}
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    {scanStatus === 'running'
+                      ? 'Checking robots.txt, sitemap URLs, meta tags, and technical SEO bottlenecks.'
+                      : 'Your live homepage preview & executive SEO dashboard are ready.'}
+                  </p>
+                </div>
               </div>
 
               <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-4 max-w-md mx-auto text-left text-xs space-y-2">

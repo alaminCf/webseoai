@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Website, Platform, ConnectionStatus } from '@/types';
 import { EmptyState } from './EmptyState';
+import { WebsiteLivePreviewCard } from './WebsiteLivePreviewCard';
 
 interface WebsiteListViewProps {
   websites: Website[];
@@ -210,9 +211,17 @@ export function WebsiteListView({
           {filteredWebsites.map((website) => (
             <div
               key={website.id}
-              className="p-6 bg-zinc-950 border border-zinc-800/80 rounded-2xl flex flex-col justify-between hover:border-zinc-700/80 transition shadow-sm group"
+              className="p-5 bg-zinc-950 border border-zinc-800/80 rounded-2xl flex flex-col justify-between hover:border-emerald-500/40 transition shadow-sm group"
             >
               <div>
+                {/* Live Website Homepage Thumbnail Preview */}
+                <div className="mb-4">
+                  <WebsiteLivePreviewCard
+                    url={website.target_url || `https://${website.domain}`}
+                    variant="compact"
+                  />
+                </div>
+
                 {/* Card Top Row */}
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\SearchConsole\GoogleSearchConsoleService;
+use App\Domain\Websites\WebsitePreviewService;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Organization;
@@ -18,6 +19,23 @@ use Throwable;
 class WebsiteController extends Controller
 {
     use ApiResponseTrait;
+
+    /**
+     * Live Homepage Preview & Telemetry Probe (works for any public URL during website connect,
+     * dashboard viewport display, and visual speed scanner).
+     */
+    public function preview(Request $request, WebsitePreviewService $previewService): JsonResponse
+    {
+        $url = trim((string) $request->query('url', ''));
+        if ($url === '') {
+            return $this->error('Query parameter `url` is required.', 'VALIDATION_ERROR', null, 422);
+        }
+
+        $forceRefresh = $request->boolean('refresh', false);
+        $data = $previewService->inspect($url, $forceRefresh);
+
+        return $this->success($data);
+    }
 
     /**
      * List all websites in the active organization.

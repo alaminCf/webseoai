@@ -152,6 +152,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/websites', [WebsiteController::class, 'index']);
             Route::post('/websites', [WebsiteController::class, 'store'])
                 ->middleware('org.role:editor');
+            Route::get('/websites/preview', [WebsiteController::class, 'preview']);
             Route::get('/websites/{id}', [WebsiteController::class, 'show']);
             Route::patch('/websites/{id}', [WebsiteController::class, 'update'])
                 ->middleware('org.role:editor');

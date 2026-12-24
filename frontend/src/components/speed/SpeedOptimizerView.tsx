@@ -18,6 +18,7 @@ import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import { Website } from '@/types';
 import { SpeedOverviewData, SpeedTestRun } from './types';
+import { WebsiteLivePreviewCard } from '../WebsiteLivePreviewCard';
 import { SpeedReportTab, SpeedIssuesTab } from './SpeedReportAndIssuesTabs';
 import { LiveAutoOptimizeTab } from './LiveAutoOptimizeTab';
 import {
@@ -187,10 +188,21 @@ export function SpeedOptimizerView({ website, onNavigateToActionPlan }: SpeedOpt
             className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold shadow-lg shadow-emerald-950/40 shrink-0"
           >
             {testing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {testing ? 'Testing Mobile + Desktop (~15s)...' : 'Run Full Speed Test (Mobile + Desktop)'}
+            {testing ? 'Scanning Mobile + Desktop (~15s)...' : 'Run Full Speed Test (Mobile + Desktop)'}
           </button>
         </form>
       </div>
+
+      {/* Aesthetic AI Dual-Viewport Live Homepage Speed Scanner (Desktop Monitor + Mobile Phone) */}
+      <WebsiteLivePreviewCard
+        url={testUrl.trim() || website.target_url || `https://${website.domain}`}
+        variant="speed_dual"
+        scanning={testing}
+        mobileScore={activeRun?.mobile_score ?? null}
+        desktopScore={activeRun?.desktop_score ?? null}
+        mobileLcpMs={activeRun?.mobile_audit?.lcp_ms ?? null}
+        desktopLcpMs={activeRun?.desktop_audit?.lcp_ms ?? null}
+      />
 
       {/* 6-Tab Speed Lab Navigation */}
       <div className="flex flex-wrap gap-2">
