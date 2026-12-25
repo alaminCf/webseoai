@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { usePlanCapabilities } from '@/lib/planCapabilities';
+import { UserAvatar } from './UserAvatar';
 
 interface SidebarProps {
   activeTab: string;
@@ -231,19 +232,12 @@ export function Sidebar({
               title="Open Profile & Account Settings"
               className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-xl p-1 -m-1 hover:bg-zinc-900/70 transition group"
             >
-              {user?.avatar_url && !avatarError ? (
-                <img
-                  src={user.avatar_url}
-                  alt={user.name || 'User'}
-                  referrerPolicy="no-referrer"
-                  onError={() => setAvatarError(true)}
-                  className="w-9 h-9 rounded-full object-cover border border-zinc-700 shrink-0 bg-zinc-800"
-                />
-              ) : (
-                <div className="w-9 h-9 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-xs font-bold text-zinc-100 shrink-0">
-                  {user?.name?.charAt(0)?.toUpperCase() || 'U'}
-                </div>
-              )}
+              <UserAvatar
+                name={user?.name}
+                avatarUrl={user?.avatar_url}
+                planId={planId}
+                size="md"
+              />
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-zinc-100 group-hover:text-emerald-400 transition truncate leading-tight">
                   {user?.name}

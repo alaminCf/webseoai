@@ -19,11 +19,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
+import { UserAvatar } from './UserAvatar';
 import { api } from '@/lib/api';
 import { User } from '@/types';
 
 export function ProfileSettingsView() {
   const { user, currentOrganization, updateUserProfile } = useAuth();
+  const { planId, planName } = usePlanCapabilities();
   const toast = useToast();
 
   // Profile form state
@@ -178,24 +181,17 @@ export function ProfileSettingsView() {
       <div className="p-6 bg-zinc-950 border border-zinc-800/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-5">
         <div className="flex items-center gap-4">
           <div className="relative group">
-            {avatarUrl && !avatarFailed ? (
-              <img
-                src={avatarUrl}
-                alt={name || 'Profile photo'}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-20 h-20 rounded-full object-cover border-2 border-emerald-500/40 bg-zinc-900 shadow-lg"
-              />
-            ) : (
-              <div className="w-20 h-20 rounded-full bg-emerald-950/70 border-2 border-emerald-500/40 flex items-center justify-center text-2xl font-bold text-emerald-300 shadow-lg">
-                {(name || user?.name || 'U').charAt(0).toUpperCase()}
-              </div>
-            )}
+            <UserAvatar
+              name={name || user?.name}
+              avatarUrl={avatarUrl}
+              planId={planId}
+              size="xl"
+            />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               title="Change Profile Picture"
-              className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white border-2 border-zinc-950 flex items-center justify-center shadow transition"
+              className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white border-2 border-zinc-950 flex items-center justify-center shadow transition z-10"
             >
               <Camera className="w-3.5 h-3.5" />
             </button>

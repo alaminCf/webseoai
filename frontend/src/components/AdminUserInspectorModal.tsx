@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { UserAvatar } from './UserAvatar';
 
 interface AdminUserInspectorModalProps {
   userId: number | null;
@@ -147,19 +148,12 @@ export function AdminUserInspectorModal({
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-zinc-800 bg-zinc-900/50 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            {data?.user?.avatar_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={data.user.avatar_url}
-                alt={data.user.name}
-                referrerPolicy="no-referrer"
-                className="w-11 h-11 rounded-full object-cover border border-zinc-700 shrink-0"
-              />
-            ) : (
-              <div className="w-11 h-11 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-sm font-extrabold text-emerald-300 shrink-0">
-                {data?.user?.name?.charAt(0)?.toUpperCase() || 'U'}
-              </div>
-            )}
+            <UserAvatar
+              name={data?.user?.name}
+              avatarUrl={data?.user?.avatar_url}
+              planId={data?.user?.primary_plan}
+              size="lg"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-extrabold text-zinc-100 truncate">

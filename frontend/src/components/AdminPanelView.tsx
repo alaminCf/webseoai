@@ -39,6 +39,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { User } from '@/types';
 import { AdminUserInspectorModal } from './AdminUserInspectorModal';
+import { UserAvatar } from './UserAvatar';
 
 export type AdminTab =
   | 'overview'
@@ -1990,18 +1991,12 @@ export function AdminPanelView({
                       <tr key={u.id} className="hover:bg-zinc-900/40">
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2.5">
-                            {u.avatar_url ? (
-                              <img
-                                src={u.avatar_url}
-                                alt={u.name}
-                                referrerPolicy="no-referrer"
-                                className="w-8 h-8 rounded-full object-cover border border-zinc-700"
-                              />
-                            ) : (
-                              <div className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-300">
-                                {u.name?.charAt(0)?.toUpperCase()}
-                              </div>
-                            )}
+                            <UserAvatar
+                              name={u.name}
+                              avatarUrl={u.avatar_url}
+                              planId={u.primary_plan}
+                              size="sm"
+                            />
                             <div>
                               <div className="font-semibold text-zinc-100 flex items-center gap-1.5 flex-wrap">
                                 <span>{u.name}</span>
