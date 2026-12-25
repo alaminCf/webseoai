@@ -832,7 +832,12 @@ export function AdminPanelView({
               <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-300">Recent User Signups</h3>
               <div className="divide-y divide-zinc-800/70">
                 {(overview.recent_users || []).map((u: any) => (
-                  <div key={u.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => setInspectingUserId(u.id)}
+                    className="w-full text-left py-2.5 px-1 -mx-1 rounded-lg hover:bg-zinc-900/60 flex items-center justify-between gap-3 text-xs transition"
+                  >
                     <div className="flex items-center gap-2.5 truncate">
                       {u.avatar_url ? (
                         <img
@@ -851,17 +856,22 @@ export function AdminPanelView({
                         <div className="text-[11px] text-zinc-400 truncate">{u.email}</div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[10px] text-zinc-400">
-                        {u.auth_provider}
-                      </span>
-                      {u.is_super_admin && (
-                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold">
-                          ADMIN
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[10px] text-zinc-400">
+                          {u.auth_provider}
                         </span>
-                      )}
+                        {u.is_super_admin && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold">
+                            ADMIN
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        {u.created_at ? new Date(u.created_at).toLocaleString() : '—'}
+                      </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -1966,6 +1976,7 @@ export function AdminPanelView({
                 <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
                   <tr>
                     <th className="px-4 py-3">User &amp; Auth</th>
+                    <th className="px-4 py-3">1st Joined &amp; Login History</th>
                     <th className="px-4 py-3">Plan Tier (1-Click Upgrade)</th>
                     <th className="px-4 py-3">Connected Sites &amp; Activity</th>
                     <th className="px-4 py-3">Status</th>
@@ -2010,6 +2021,17 @@ export function AdminPanelView({
                                 </span>
                               </div>
                             </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="text-[11px] font-semibold text-zinc-100 font-mono">
+                            1st: {u.created_at ? new Date(u.created_at).toLocaleString() : '—'}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 font-mono mt-0.5">
+                            Last: {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : '—'}
+                            {typeof u.total_logins === 'number' && (
+                              <span className="ml-1.5 text-emerald-400">({u.total_logins}x)</span>
+                            )}
                           </div>
                         </td>
                         <td className="px-4 py-3">

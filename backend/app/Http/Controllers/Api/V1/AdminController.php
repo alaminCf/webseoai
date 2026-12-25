@@ -962,6 +962,20 @@ class AdminController extends Controller
             $articlesCount = $orgIds->isNotEmpty() ? ContentArticle::whereIn('organization_id', $orgIds)->count() : 0;
             $lastAuditLog = AuditLog::where('user_id', $u->id)->orderByDesc('created_at')->first();
 
+            $authActions = ['user.registered', 'user.registered_google', 'user.logged_in', 'user.logged_in_google'];
+            $firstAuthLog = AuditLog::where('user_id', $u->id)
+                ->whereIn('action', $authActions)
+                ->orderBy('created_at')
+                ->first();
+            $lastAuthLog = AuditLog::where('user_id', $u->id)
+                ->whereIn('action', $authActions)
+                ->orderByDesc('created_at')
+                ->first();
+            $totalLogins = max(
+                1,
+                AuditLog::where('user_id', $u->id)->whereIn('action', $authActions)->count()
+            );
+
             return [
                 'id' => $u->id,
                 'name' => $u->name,
@@ -983,6 +997,9 @@ class AdminController extends Controller
                 'audits_count' => $auditsCount,
                 'speed_tests_count' => $speedTestsCount,
                 'articles_count' => $articlesCount,
+                'first_login_at' => ($firstAuthLog?->created_at ?? $u->created_at)?->toIso8601String(),
+                'last_login_at' => ($lastAuthLog?->created_at ?? $u->created_at)?->toIso8601String(),
+                'total_logins' => $totalLogins,
                 'last_active_at' => $lastAuditLog?->created_at?->toIso8601String() ?? $u->updated_at?->toIso8601String(),
                 'workspaces' => $validMemberships->map(fn ($m) => [
                     'id' => $m->organization->id,
@@ -1225,6 +1242,41 @@ class AdminController extends Controller
             ]);
         }
 
+        // Always include the user's 1st Account Opened / Joined Platform milestone in the timeline
+        $hasRegistrationLog = $auditLogs->contains(
+            fn (AuditLog $l) => (int) $l->user_id === (int) $user->id
+                && in_array($l->action, ['user.registered', 'user.registered_google'], true)
+        );
+
+        if (!$hasRegistrationLog && $user->created_at) {
+            $providerLabel = $user->google_id ? 'Google Sign-In' : 'Email & Password';
+            $timeline->push([
+                'id' => 'signup-' . $user->id,
+                'category' => 'auth',
+                'action' => $user->google_id ? 'user.registered_google' : 'user.registered',
+                'label' => '1st Account Opened (Joined Platform)',
+                'detail' => "{$user->email} • Signed up via {$providerLabel}",
+                'domain' => null,
+                'organization_name' => $validMemberships->first()?->organization?->name,
+                'meta' => ['auth_provider' => $user->auth_provider ?? ($user->google_id ? 'google' : 'email')],
+                'created_at' => $user->created_at->toIso8601String(),
+            ]);
+        }
+
+        $authActions = ['user.registered', 'user.registered_google', 'user.logged_in', 'user.logged_in_google'];
+        $firstAuthLog = AuditLog::where('user_id', $user->id)
+            ->whereIn('action', $authActions)
+            ->orderBy('created_at')
+            ->first();
+        $lastAuthLog = AuditLog::where('user_id', $user->id)
+            ->whereIn('action', $authActions)
+            ->orderByDesc('created_at')
+            ->first();
+        $totalLogins = max(
+            1,
+            AuditLog::where('user_id', $user->id)->whereIn('action', $authActions)->count()
+        );
+
         $sortedTimeline = $timeline
             ->sortByDesc(fn ($item) => $item['created_at'] ?? '')
             ->take(100)
@@ -1244,6 +1296,12 @@ class AdminController extends Controller
                 'primary_org_id' => $primaryOrg?->id,
                 'primary_plan' => $primaryOrg ? $primaryOrg->getEffectivePlanId() : 'free',
                 'primary_plan_name' => $primaryOrg ? ($primaryOrg->getEffectivePlan()['name'] ?? 'Free Plan') : 'Free Plan',
+                'first_signup_at' => $user->created_at?->toIso8601String(),
+                'first_login_at' => ($firstAuthLog?->created_at ?? $user->created_at)?->toIso8601String(),
+                'last_login_at' => ($lastAuthLog?->created_at ?? $user->created_at)?->toIso8601String(),
+                'first_login_ip' => $firstAuthLog?->ip_address,
+                'last_login_ip' => $lastAuthLog?->ip_address,
+                'total_logins' => $totalLogins,
             ]),
             'summary' => [
                 'workspaces_count' => $validMemberships->count(),
@@ -1447,6 +1505,47 @@ class AdminController extends Controller
                 ] : null,
                 'domain' => $a->website?->domain,
                 'created_at' => $a->created_at?->toIso8601String(),
+            ]);
+        }
+
+        // 4. Include 1st Account Opened (Joined Platform) events for any user missing a registration AuditLog
+        $loggedRegUserIds = $logs
+            ->whereIn('action', ['user.registered', 'user.registered_google'])
+            ->pluck('user_id')
+            ->filter()
+            ->unique()
+            ->all();
+
+        $recentSignups = User::with('memberships.organization')
+            ->orderByDesc('created_at')
+            ->limit(60)
+            ->get();
+
+        foreach ($recentSignups as $u) {
+            if (in_array($u->id, $loggedRegUserIds, true) || !$u->created_at) {
+                continue;
+            }
+            $primaryOrg = $u->memberships->first()?->organization;
+            $providerLabel = $u->google_id ? 'Google Sign-In' : 'Email & Password';
+            $events->push([
+                'id' => 'signup-' . $u->id,
+                'category' => 'auth',
+                'action' => $u->google_id ? 'user.registered_google' : 'user.registered',
+                'label' => '1st Account Opened (Joined Platform)',
+                'detail' => "{$u->email} • Signed up via {$providerLabel}",
+                'user' => [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'email' => $u->email,
+                    'avatar_url' => $u->avatar_url,
+                ],
+                'organization' => $primaryOrg ? [
+                    'id' => $primaryOrg->id,
+                    'name' => $primaryOrg->name,
+                    'plan' => $primaryOrg->billing_plan,
+                ] : null,
+                'domain' => null,
+                'created_at' => $u->created_at->toIso8601String(),
             ]);
         }
 

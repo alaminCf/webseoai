@@ -183,8 +183,8 @@ export function AdminUserInspectorModal({
               <div className="text-xs text-zinc-400 truncate mt-0.5">
                 {data?.user?.email}
                 {data?.user?.created_at && (
-                  <span className="ml-2 text-zinc-500">
-                    • Joined {new Date(data.user.created_at).toLocaleDateString()}
+                  <span className="ml-2 text-zinc-400 font-mono">
+                    • 1st Account Opened: {new Date(data.user.created_at).toLocaleString()}
                   </span>
                 )}
               </div>
@@ -220,6 +220,55 @@ export function AdminUserInspectorModal({
             </div>
           ) : data ? (
             <>
+              {/* Account Registration & Login History Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-zinc-900/70 border border-emerald-500/30">
+                  <div className="text-[10px] uppercase tracking-wider text-emerald-400 font-bold">
+                    1st Account Opened
+                  </div>
+                  <div className="font-mono font-bold text-zinc-100 mt-1 text-[11px]">
+                    {data.user?.first_signup_at || data.user?.created_at
+                      ? new Date(data.user.first_signup_at || data.user.created_at).toLocaleString()
+                      : '—'}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-900/70 border border-zinc-800">
+                  <div className="text-[10px] uppercase tracking-wider text-cyan-400 font-bold">
+                    1st Login Recorded
+                  </div>
+                  <div className="font-mono font-bold text-zinc-100 mt-1 text-[11px]">
+                    {data.user?.first_login_at
+                      ? new Date(data.user.first_login_at).toLocaleString()
+                      : '—'}
+                  </div>
+                  {data.user?.first_login_ip && (
+                    <div className="text-[10px] font-mono text-zinc-500 mt-0.5">IP: {data.user.first_login_ip}</div>
+                  )}
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-900/70 border border-zinc-800">
+                  <div className="text-[10px] uppercase tracking-wider text-indigo-400 font-bold">
+                    Last Login
+                  </div>
+                  <div className="font-mono font-bold text-zinc-100 mt-1 text-[11px]">
+                    {data.user?.last_login_at
+                      ? new Date(data.user.last_login_at).toLocaleString()
+                      : '—'}
+                  </div>
+                  {data.user?.last_login_ip && (
+                    <div className="text-[10px] font-mono text-zinc-500 mt-0.5">IP: {data.user.last_login_ip}</div>
+                  )}
+                </div>
+                <div className="p-3.5 rounded-xl bg-zinc-900/70 border border-zinc-800">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold">
+                    Total Logins &amp; Auth
+                  </div>
+                  <div className="font-mono font-bold text-zinc-100 mt-1 text-xs">
+                    {data.user?.total_logins ?? 1} login{(data.user?.total_logins ?? 1) === 1 ? '' : 's'} •{' '}
+                    <span className="uppercase text-emerald-400">{data.user?.auth_provider || 'email'}</span>
+                  </div>
+                </div>
+              </div>
+
               {/* 1-Click Admin Plan Upgrade Control Box */}
               <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-950/30 via-zinc-900/70 to-cyan-950/25 border border-emerald-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="space-y-0.5">
