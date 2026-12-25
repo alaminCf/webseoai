@@ -92,11 +92,16 @@ class User extends Authenticatable
     }
 
     /**
-     * Platform Super Admin: explicitly flagged OR owner/admin of an agency_internal organization.
+     * Platform Super Admin: explicitly flagged, listed in SUPER_ADMIN_EMAILS, OR owner/admin of an agency_internal organization.
      */
     public function isSuperAdmin(): bool
     {
         if ((bool) $this->is_super_admin) {
+            return true;
+        }
+
+        $ownerEmails = config('saas.super_admin_emails', []);
+        if (is_array($ownerEmails) && in_array(strtolower(trim((string) $this->email)), $ownerEmails, true)) {
             return true;
         }
 

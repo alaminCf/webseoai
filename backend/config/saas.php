@@ -8,6 +8,10 @@ return [
     */
     'public_registration_enabled' => filter_var(env('SAAS_PUBLIC_REGISTRATION_ENABLED', true), FILTER_VALIDATE_BOOL),
     'default_signup_plan' => env('DEFAULT_SIGNUP_PLAN', 'free'),
+    'super_admin_emails' => array_values(array_filter(array_map(
+        fn (string $e) => strtolower(trim($e)),
+        explode(',', (string) env('SUPER_ADMIN_EMAILS', 'alaminmahmud726@gmail.com'))
+    ))),
 
     /*
     |--------------------------------------------------------------------------
