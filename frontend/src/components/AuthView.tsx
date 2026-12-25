@@ -195,7 +195,7 @@ export function AuthView({ initialMode = 'login', onBackToHome }: AuthViewProps 
             type="button"
             onClick={handleGoogleSignIn}
             disabled={isGoogleLoading || isSubmitting}
-            className="w-full py-2.5 px-4 bg-white hover:bg-zinc-100 text-zinc-900 border border-zinc-200 rounded-xl text-xs font-semibold shadow-sm transition flex items-center justify-center gap-2.5 disabled:opacity-60"
+            className="w-full py-2.5 px-4 bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 rounded-xl text-xs font-semibold shadow-sm transition flex items-center justify-center gap-2.5 disabled:opacity-60"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path

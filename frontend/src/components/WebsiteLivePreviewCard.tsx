@@ -420,7 +420,7 @@ export function WebsiteLivePreviewCard({
   if (variant === 'compact') {
     return (
       <div
-        className={`relative rounded-xl overflow-hidden border border-zinc-800/90 bg-[#050912] shadow-lg ${className}`}
+        className={`always-dark relative rounded-xl overflow-hidden border border-zinc-800/90 bg-[#050912] shadow-lg ${className}`}
       >
         {/* Mini Browser Chrome Bar */}
         <div className="h-7 px-2.5 bg-[#090f1d] border-b border-white/10 flex items-center justify-between gap-2">
@@ -455,7 +455,7 @@ export function WebsiteLivePreviewCard({
 
     return (
       <div
-        className={`relative overflow-hidden rounded-2xl border ${
+        className={`always-dark relative overflow-hidden rounded-2xl border ${
           activeScanning
             ? 'border-cyan-500/50 shadow-[0_0_40px_rgba(6,182,212,0.16)]'
             : 'border-zinc-800/90 shadow-xl'
@@ -629,7 +629,7 @@ export function WebsiteLivePreviewCard({
 
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl border ${
+      className={`always-dark relative overflow-hidden rounded-2xl border ${
         activeScanning
           ? 'border-cyan-500/50 shadow-[0_0_32px_rgba(16,185,129,0.16)]'
           : 'border-zinc-800/90 shadow-xl'

@@ -515,7 +515,7 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
 
             {/* Interactive Live Product Command Showcase */}
             <div className="mt-14 max-w-5xl mx-auto">
-              <div className="rounded-3xl border border-zinc-800/90 bg-[#050912] shadow-2xl shadow-emerald-950/30 overflow-hidden">
+              <div className="always-dark rounded-3xl border border-zinc-800/90 bg-[#050912] shadow-2xl shadow-emerald-950/30 overflow-hidden">
                 {/* Browser Chrome + Interactive Module Switcher */}
                 <div className="px-4 py-3 bg-[#0a1222] border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
