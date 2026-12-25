@@ -25,8 +25,11 @@ import {
   MapPin,
   Wrench,
   Gauge,
+  Crown,
+  ArrowUpRight,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
 import { ThemeToggle } from './ThemeToggle';
 
 interface SidebarProps {
@@ -45,7 +48,19 @@ export function Sidebar({
   onOpenCreateOrg,
 }: SidebarProps) {
   const { user, organizations, currentOrganization, switchOrganization, logout } = useAuth();
+  const { planId, planName, isFree, isStarter, openBilling } = usePlanCapabilities();
   const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
+
+  const planBadgeStyle =
+    planId === 'agency_internal'
+      ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+      : planId === 'enterprise'
+        ? 'bg-purple-500/15 text-purple-300 border-purple-500/35'
+        : planId === 'agency_pro'
+          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+          : planId === 'starter'
+            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+            : 'bg-zinc-800 text-zinc-300 border-zinc-700';
   const [avatarError, setAvatarError] = useState(false);
 
   React.useEffect(() => {
@@ -208,9 +223,44 @@ export function Sidebar({
           })}
         </nav>
 
-        {/* Theme Switcher & User Footer */}
+        {/* Theme Switcher, Current Plan & User Footer */}
         <div className="p-4 border-t border-zinc-800/80 space-y-3">
           <ThemeToggle variant="segmented" />
+
+          {/* Current Plan Status & Quick Upgrade Card */}
+          <button
+            type="button"
+            onClick={() => {
+              openBilling();
+              onClose();
+            }}
+            className="w-full p-2.5 rounded-xl bg-zinc-900/80 hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 transition flex items-center justify-between gap-2 text-left group"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${planBadgeStyle}`}>
+                <Crown className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 leading-none">
+                  Current Plan
+                </div>
+                <div className="text-xs font-bold text-zinc-100 truncate mt-1">
+                  {planName}
+                </div>
+              </div>
+            </div>
+            {isFree || isStarter ? (
+              <span className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-emerald-500 group-hover:bg-emerald-400 text-zinc-950 text-[10px] font-extrabold transition">
+                Upgrade
+                <ArrowUpRight className="w-3 h-3" />
+              </span>
+            ) : (
+              <span className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${planBadgeStyle}`}>
+                Active
+              </span>
+            )}
+          </button>
+
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -235,8 +285,8 @@ export function Sidebar({
                 </div>
               )}
               <div className="truncate">
-                <div className="text-xs font-semibold text-zinc-200 group-hover:text-emerald-400 transition truncate">
-                  {user?.name}
+                <div className="text-xs font-semibold text-zinc-200 group-hover:text-emerald-400 transition truncate flex items-center gap-1.5">
+                  <span className="truncate">{user?.name}</span>
                 </div>
                 <div className="text-[11px] text-zinc-400 truncate">
                   {user?.job_title || user?.email}
