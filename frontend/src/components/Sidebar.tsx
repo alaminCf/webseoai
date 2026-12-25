@@ -25,8 +25,6 @@ import {
   MapPin,
   Wrench,
   Gauge,
-  Crown,
-  ArrowUpRight,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { usePlanCapabilities } from '@/lib/planCapabilities';
@@ -48,20 +46,22 @@ export function Sidebar({
   onOpenCreateOrg,
 }: SidebarProps) {
   const { user, organizations, currentOrganization, switchOrganization, logout } = useAuth();
-  const { planId, planName, isFree, isStarter, openBilling } = usePlanCapabilities();
+  const { planId, planName, isFree, isStarter } = usePlanCapabilities();
   const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
-
-  const planBadgeStyle =
-    planId === 'agency_internal'
-      ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-      : planId === 'enterprise'
-        ? 'bg-purple-500/15 text-purple-300 border-purple-500/35'
-        : planId === 'agency_pro'
-          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-          : planId === 'starter'
-            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
-            : 'bg-zinc-800 text-zinc-300 border-zinc-700';
   const [avatarError, setAvatarError] = useState(false);
+
+  const shortPlanLabel =
+    planId === 'free'
+      ? 'Free'
+      : planId === 'starter'
+        ? 'Starter'
+        : planId === 'agency_pro'
+          ? 'Agency Pro'
+          : planId === 'enterprise'
+            ? 'Enterprise'
+            : planId === 'agency_internal'
+              ? 'Internal'
+              : planName;
 
   React.useEffect(() => {
     setAvatarError(false);
@@ -86,9 +86,6 @@ export function Sidebar({
     { id: 'autopilot', label: 'Autopilot', icon: Zap },
     { id: 'team', label: 'Clients & Team', icon: Users },
     { id: 'settings', label: 'Settings', icon: Settings },
-    ...(user?.is_super_admin
-      ? [{ id: 'admin', label: 'Admin Panel', icon: Shield, badge: 'ADMIN' }]
-      : []),
   ];
 
   return (
@@ -223,53 +220,31 @@ export function Sidebar({
           })}
         </nav>
 
-        {/* Theme Switcher, Current Plan & User Footer */}
-        <div className="p-4 border-t border-zinc-800/80 space-y-3">
-          <ThemeToggle variant="segmented" />
-
-          {/* Current Plan Status & Quick Upgrade Card */}
-          <button
-            type="button"
-            onClick={() => {
-              openBilling();
-              onClose();
-            }}
-            className="w-full p-2.5 rounded-xl bg-zinc-900/80 hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 transition flex items-center justify-between gap-2 text-left group"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${planBadgeStyle}`}>
-                <Crown className="w-3.5 h-3.5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 leading-none">
-                  Current Plan
-                </div>
-                <div className="text-xs font-bold text-zinc-100 truncate mt-1">
-                  {planName}
-                </div>
-              </div>
-            </div>
-            {isFree || isStarter ? (
-              <span className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-emerald-500 group-hover:bg-emerald-400 text-zinc-950 text-[10px] font-extrabold transition">
-                Upgrade
-                <ArrowUpRight className="w-3 h-3" />
-              </span>
-            ) : (
-              <span className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${planBadgeStyle}`}>
-                Active
-              </span>
-            )}
-          </button>
-
+        {/* Theme Switcher & ChatGPT-Style User + Plan Footer */}
+        <div className="p-3.5 border-t border-zinc-800/80 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
+            <div className="flex-1">
+              <ThemeToggle variant="segmented" />
+            </div>
+            <button
+              type="button"
+              onClick={logout}
+              title="Sign out"
+              className="p-2 text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 border border-zinc-800/80 rounded-xl transition shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 px-1 py-1">
             <button
               type="button"
               onClick={() => {
                 setActiveTab('settings');
                 onClose();
               }}
-              title="Edit your profile"
-              className="flex items-center gap-2.5 truncate flex-1 text-left p-1.5 -m-1.5 rounded-xl hover:bg-zinc-900/80 transition group"
+              title="Open Profile & Account Settings"
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-xl p-1 -m-1 hover:bg-zinc-900/70 transition group"
             >
               {user?.avatar_url && !avatarError ? (
                 <img
@@ -277,29 +252,29 @@ export function Sidebar({
                   alt={user.name || 'User'}
                   referrerPolicy="no-referrer"
                   onError={() => setAvatarError(true)}
-                  className="w-8 h-8 rounded-full object-cover border border-emerald-500/40 shrink-0 bg-zinc-800"
+                  className="w-9 h-9 rounded-full object-cover border border-zinc-700 shrink-0 bg-zinc-800"
                 />
               ) : (
-                <div className="w-8 h-8 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-xs font-semibold text-zinc-200 shrink-0">
+                <div className="w-9 h-9 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-xs font-bold text-zinc-100 shrink-0">
                   {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                 </div>
               )}
-              <div className="truncate">
-                <div className="text-xs font-semibold text-zinc-200 group-hover:text-emerald-400 transition truncate flex items-center gap-1.5">
-                  <span className="truncate">{user?.name}</span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-zinc-100 group-hover:text-emerald-400 transition truncate leading-tight">
+                  {user?.name}
                 </div>
-                <div className="text-[11px] text-zinc-400 truncate">
-                  {user?.job_title || user?.email}
+                <div className="text-xs text-zinc-400 truncate mt-0.5 leading-tight">
+                  {shortPlanLabel}
                 </div>
               </div>
             </button>
-            <button
-              onClick={logout}
-              title="Sign out"
-              className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-zinc-900 rounded-lg transition shrink-0"
+
+            <a
+              href={`/upgrade?plan=${isFree ? 'starter' : isStarter ? 'agency_pro' : 'enterprise'}`}
+              className="shrink-0 px-3.5 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-100 transition shadow-sm"
             >
-              <LogOut className="w-4 h-4" />
-            </button>
+              {planId === 'enterprise' || planId === 'agency_internal' ? 'Plans' : 'Upgrade'}
+            </a>
           </div>
         </div>
       </aside>

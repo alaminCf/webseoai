@@ -48,7 +48,15 @@ export function UpgradeGateCard({
   onUpgrade,
 }: UpgradeGateCardProps) {
   const meta = PLAN_META[requiredPlan];
-  const handleClick = onUpgrade || navigateToBillingPlans;
+  const handleClick =
+    onUpgrade ||
+    (() => {
+      if (typeof window !== 'undefined') {
+        window.location.href = `/upgrade?plan=${requiredPlan}`;
+      } else {
+        navigateToBillingPlans();
+      }
+    });
 
   if (compact) {
     return (

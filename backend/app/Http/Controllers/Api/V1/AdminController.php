@@ -13,6 +13,7 @@ use App\Models\CrawlJob;
 use App\Models\GlobalSerpCache;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
+use App\Models\PaymentRequest;
 use App\Models\PlatformApiKey;
 use App\Models\PlatformSetting;
 use App\Models\SerpCreditUsage;
@@ -23,7 +24,11 @@ use App\Models\Website;
 use App\Models\WebsiteIntegration;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class AdminController extends Controller
 {
@@ -31,6 +36,359 @@ class AdminController extends Controller
 
     public function __construct(private SerpCreditService $serpCreditService)
     {
+    }
+
+    /**
+     * Standalone Super Admin Portal Login (email + password, strictly requires Super Admin role).
+     */
+    public function adminLogin(Request $request): JsonResponse
+    {
+        $request->merge([
+            'email' => strtolower(trim((string) $request->input('email', ''))),
+        ]);
+
+        $validated = $request->validate([
+            'email' => ['required', 'string', 'email'],
+            'password' => ['required', 'string'],
+        ]);
+
+        $user = User::whereRaw('LOWER(email) = ?', [$validated['email']])->first();
+
+        if (!$user || !Hash::check($validated['password'], $user->password)) {
+            if ($user && $user->isSuperAdmin() && $user->auth_provider === 'google') {
+                return $this->error(
+                    'This Super Admin account was created via Google Sign-In. Please set a password in Profile Settings first (or ask another Super Admin to set one).',
+                    'ADMIN_PASSWORD_NOT_SET',
+                    null,
+                    401
+                );
+            }
+
+            return $this->error('Invalid admin email or password.', 'INVALID_CREDENTIALS', null, 401);
+        }
+
+        if ($user->isSuspended()) {
+            return $this->error('This administrator account is suspended.', 'ACCOUNT_SUSPENDED', null, 403);
+        }
+
+        if (!$user->isSuperAdmin()) {
+            return $this->error('Access denied. This portal is restricted to platform Super Administrators.', 'ADMIN_ACCESS_REQUIRED', null, 403);
+        }
+
+        $token = $user->createToken('admin-portal-token')->plainTextToken;
+
+        $orgId = $user->memberships()->value('organization_id');
+        if ($orgId) {
+            AuditLog::record((int) $orgId, $user->id, 'admin.logged_in', $user, null, ['email' => $user->email], $request);
+        }
+
+        PaymentRequest::ensureTableExists();
+        $pendingPaymentsCount = PaymentRequest::where('status', PaymentRequest::STATUS_PENDING)->count();
+
+        return $this->success([
+            'admin' => $user->toProfileArray(),
+            'token' => $token,
+            'pending_payments_count' => $pendingPaymentsCount,
+        ]);
+    }
+
+    /**
+     * Verify current standalone Admin Portal session.
+     */
+    public function adminMe(Request $request): JsonResponse
+    {
+        PaymentRequest::ensureTableExists();
+        $user = $request->user();
+        $pendingPaymentsCount = PaymentRequest::where('status', PaymentRequest::STATUS_PENDING)->count();
+
+        return $this->success([
+            'admin' => $user->toProfileArray(),
+            'pending_payments_count' => $pendingPaymentsCount,
+        ]);
+    }
+
+    /**
+     * Logout from standalone Admin Portal.
+     */
+    public function adminLogout(Request $request): JsonResponse
+    {
+        $request->user()?->currentAccessToken()?->delete();
+        return $this->success(['message' => 'Signed out of Super Admin Portal.']);
+    }
+
+    /**
+     * List all Super Admin accounts.
+     */
+    public function listAdmins(): JsonResponse
+    {
+        $admins = User::orderBy('id')
+            ->get()
+            ->filter(fn (User $u) => $u->isSuperAdmin())
+            ->map(fn (User $u) => [
+                'id' => $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'avatar_url' => $u->avatar_url,
+                'auth_provider' => $u->auth_provider ?? ($u->google_id ? 'google' : 'email'),
+                'explicit_super_admin' => (bool) $u->is_super_admin,
+                'status' => $u->status ?? 'active',
+                'created_at' => $u->created_at?->toIso8601String(),
+            ])
+            ->values();
+
+        return $this->success(['admins' => $admins]);
+    }
+
+    /**
+     * Create a new Admin User (or normal user with a chosen plan) directly from the Admin Portal.
+     */
+    public function createAdminUser(Request $request): JsonResponse
+    {
+        $request->merge([
+            'name' => trim((string) $request->input('name', '')),
+            'email' => strtolower(trim((string) $request->input('email', ''))),
+        ]);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:255'],
+            'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
+            'password' => ['required', 'string', Password::min(8)->letters()->numbers()],
+            'is_super_admin' => ['sometimes', 'boolean'],
+            'billing_plan' => ['sometimes', Rule::in(['free', 'starter', 'agency_pro', 'enterprise', 'agency_internal'])],
+            'organization_name' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $isAdmin = (bool) ($validated['is_super_admin'] ?? true);
+        $plan = $validated['billing_plan'] ?? ($isAdmin ? 'agency_internal' : 'free');
+
+        return DB::transaction(function () use ($validated, $isAdmin, $plan, $request) {
+            $newUser = User::create([
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'password' => Hash::make($validated['password']),
+                'auth_provider' => 'email',
+                'is_super_admin' => $isAdmin,
+                'status' => 'active',
+                'email_verified_at' => now(),
+            ]);
+
+            $orgName = !empty($validated['organization_name'])
+                ? trim($validated['organization_name'])
+                : ($isAdmin ? "{$newUser->name} (Admin Workspace)" : "{$newUser->name}'s Workspace");
+
+            $org = Organization::create([
+                'name' => $orgName,
+                'slug' => (Str::slug($orgName) ?: 'workspace') . '-' . strtolower(Str::random(6)),
+                'billing_plan' => $plan,
+            ]);
+
+            OrganizationMember::create([
+                'organization_id' => $org->id,
+                'user_id' => $newUser->id,
+                'role' => OrganizationMember::ROLE_OWNER,
+            ]);
+
+            AuditLog::record(
+                $org->id,
+                $request->user()->id,
+                $isAdmin ? 'admin.created_admin' : 'admin.created_user',
+                $newUser,
+                null,
+                [
+                    'email' => $newUser->email,
+                    'is_super_admin' => $isAdmin,
+                    'plan' => $plan,
+                    'created_by' => $request->user()->email,
+                ],
+                $request
+            );
+
+            return $this->success([
+                'message' => $isAdmin
+                    ? "Super Admin account created for {$newUser->email}."
+                    : "User account created for {$newUser->email} ({$plan}).",
+                'user' => $newUser->toProfileArray(),
+                'organization' => $org->toClientSummaryArray(OrganizationMember::ROLE_OWNER),
+            ], null, 201);
+        });
+    }
+
+    /**
+     * Reset/set password for any Admin or platform user from the Super Admin Portal.
+     */
+    public function resetUserPassword(Request $request, User $user): JsonResponse
+    {
+        $validated = $request->validate([
+            'password' => ['required', 'string', Password::min(8)->letters()->numbers()],
+        ]);
+
+        $updates = [
+            'password' => Hash::make($validated['password']),
+        ];
+        if ($user->auth_provider === 'google') {
+            $updates['auth_provider'] = 'google+email';
+        }
+        $user->update($updates);
+
+        $orgId = $user->memberships()->value('organization_id') ?? $request->user()->memberships()->value('organization_id');
+        if ($orgId) {
+            AuditLog::record(
+                (int) $orgId,
+                $request->user()->id,
+                'admin.reset_password',
+                $user,
+                null,
+                ['target_email' => $user->email, 'reset_by' => $request->user()->email],
+                $request
+            );
+        }
+
+        return $this->success([
+            'message' => "Password updated for {$user->email}. They can now sign in with email & password.",
+        ]);
+    }
+
+    /**
+     * List all bKash payment upgrade requests across all workspaces for Admin verification.
+     */
+    public function listPaymentRequests(Request $request): JsonResponse
+    {
+        PaymentRequest::ensureTableExists();
+
+        $status = trim((string) $request->query('status', 'all'));
+        $search = trim((string) $request->query('search', ''));
+
+        $query = PaymentRequest::with([
+            'user:id,name,email,avatar_url',
+            'organization:id,name,billing_plan',
+            'organization.subscription',
+            'reviewer:id,name,email',
+        ])->orderByRaw("CASE WHEN status = 'pending' THEN 0 WHEN status = 'approved' THEN 1 ELSE 2 END")
+          ->orderByDesc('id');
+
+        if ($status !== '' && $status !== 'all') {
+            $query->where('status', $status);
+        }
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('transaction_id', 'LIKE', "%{$search}%")
+                    ->orWhere('sender_bkash_number', 'LIKE', "%{$search}%")
+                    ->orWhereHas('user', fn ($uq) => $uq->where('name', 'LIKE', "%{$search}%")->orWhere('email', 'LIKE', "%{$search}%"))
+                    ->orWhereHas('organization', fn ($oq) => $oq->where('name', 'LIKE', "%{$search}%"));
+            });
+        }
+
+        $items = $query->limit(200)->get()->map(fn (PaymentRequest $pr) => $pr->toApiArray())->values();
+
+        return $this->success([
+            'requests' => $items,
+            'counts' => [
+                'pending' => PaymentRequest::where('status', PaymentRequest::STATUS_PENDING)->count(),
+                'approved' => PaymentRequest::where('status', PaymentRequest::STATUS_APPROVED)->count(),
+                'rejected' => PaymentRequest::where('status', PaymentRequest::STATUS_REJECTED)->count(),
+                'total' => PaymentRequest::count(),
+            ],
+        ]);
+    }
+
+    /**
+     * Approve a bKash payment request and immediately upgrade the user's workspace plan.
+     */
+    public function approvePaymentRequest(Request $request, PaymentRequest $paymentRequest): JsonResponse
+    {
+        PaymentRequest::ensureTableExists();
+
+        if ($paymentRequest->status === PaymentRequest::STATUS_APPROVED) {
+            return $this->error('This payment request is already approved.', 'ALREADY_APPROVED', null, 422);
+        }
+
+        $validated = $request->validate([
+            'admin_note' => ['nullable', 'string', 'max:400'],
+        ]);
+
+        $org = Organization::find($paymentRequest->organization_id);
+        if (!$org) {
+            return $this->error('Target workspace not found.', 'WORKSPACE_NOT_FOUND', null, 404);
+        }
+
+        $adminNote = trim((string) ($validated['admin_note'] ?? '')) ?: "Verified bKash TrxID {$paymentRequest->transaction_id}";
+
+        DB::transaction(function () use ($paymentRequest, $org, $adminNote, $request) {
+            $this->applyOrganizationPlanChange($org, $paymentRequest->plan_id, $request->user(), $request, $adminNote);
+
+            $paymentRequest->update([
+                'status' => PaymentRequest::STATUS_APPROVED,
+                'admin_note' => $adminNote,
+                'reviewed_by' => $request->user()->id,
+                'reviewed_at' => now(),
+            ]);
+
+            AuditLog::record(
+                $org->id,
+                $request->user()->id,
+                'admin.payment_approved',
+                $paymentRequest,
+                null,
+                [
+                    'payment_request_id' => $paymentRequest->id,
+                    'plan_id' => $paymentRequest->plan_id,
+                    'amount_bdt' => $paymentRequest->amount_bdt,
+                    'sender_bkash_number' => $paymentRequest->sender_bkash_number,
+                    'transaction_id' => $paymentRequest->transaction_id,
+                ],
+                $request
+            );
+        });
+
+        $fresh = $paymentRequest->fresh()->load(['user:id,name,email,avatar_url', 'organization:id,name,billing_plan', 'reviewer:id,name,email']);
+
+        return $this->success([
+            'message' => "Payment approved! {$org->name} has been upgraded to {$fresh->toApiArray()['plan_name']}.",
+            'request' => $fresh->toApiArray(),
+        ]);
+    }
+
+    /**
+     * Reject a bKash payment request with an optional reason shown to the user.
+     */
+    public function rejectPaymentRequest(Request $request, PaymentRequest $paymentRequest): JsonResponse
+    {
+        PaymentRequest::ensureTableExists();
+
+        $validated = $request->validate([
+            'admin_note' => ['nullable', 'string', 'max:400'],
+        ]);
+
+        $reason = trim((string) ($validated['admin_note'] ?? '')) ?: 'Could not verify bKash Transaction ID. Please double-check and resubmit.';
+
+        $paymentRequest->update([
+            'status' => PaymentRequest::STATUS_REJECTED,
+            'admin_note' => $reason,
+            'reviewed_by' => $request->user()->id,
+            'reviewed_at' => now(),
+        ]);
+
+        AuditLog::record(
+            $paymentRequest->organization_id,
+            $request->user()->id,
+            'admin.payment_rejected',
+            $paymentRequest,
+            null,
+            [
+                'payment_request_id' => $paymentRequest->id,
+                'transaction_id' => $paymentRequest->transaction_id,
+                'reason' => $reason,
+            ],
+            $request
+        );
+
+        $fresh = $paymentRequest->fresh()->load(['user:id,name,email,avatar_url', 'organization:id,name,billing_plan', 'reviewer:id,name,email']);
+
+        return $this->success([
+            'message' => 'Payment request marked as rejected.',
+            'request' => $fresh->toApiArray(),
+        ]);
     }
 
     /**
@@ -106,6 +464,9 @@ class AdminController extends Controller
         $totalSpeedTests = SpeedTestRun::count();
         $totalArticles = ContentArticle::count();
         $publishedArticles = ContentArticle::where('status', ContentArticle::STATUS_PUBLISHED)->count();
+        PaymentRequest::ensureTableExists();
+        $pendingPaymentsCount = PaymentRequest::where('status', PaymentRequest::STATUS_PENDING)->count();
+        $approvedPaymentsBdt = (int) PaymentRequest::where('status', PaymentRequest::STATUS_APPROVED)->sum('amount_bdt');
 
         $planBreakdown = Organization::with('subscription')->get()
             ->groupBy(fn (Organization $org) => $org->getEffectivePlanId())
@@ -124,6 +485,8 @@ class AdminController extends Controller
                 'total_speed_tests' => $totalSpeedTests,
                 'total_articles' => $totalArticles,
                 'published_articles' => $publishedArticles,
+                'pending_payments_count' => $pendingPaymentsCount,
+                'approved_payments_bdt' => $approvedPaymentsBdt,
                 'active_pool_keys' => $activePoolKeys,
                 'exhausted_pool_keys' => $exhaustedPoolKeys,
                 'pool_capacity' => $poolTotalCapacity,
@@ -528,11 +891,18 @@ class AdminController extends Controller
             'registration' => ['sometimes', 'array'],
             'registration.allow_public_registration' => ['sometimes', 'boolean'],
             'registration.default_signup_plan' => ['sometimes', Rule::in(['free', 'starter', 'agency_pro', 'enterprise'])],
+            'payment' => ['sometimes', 'array'],
+            'payment.bkash_number' => ['sometimes', 'string', 'min:10', 'max:25'],
+            'payment.bkash_type' => ['sometimes', 'string', 'max:60'],
+            'payment.usd_to_bdt_rate' => ['sometimes', 'integer', 'min:50', 'max:500'],
         ]);
 
-        foreach (['serp_quotas', 'serp_cache', 'registration'] as $section) {
+        foreach (['serp_quotas', 'serp_cache', 'registration', 'payment'] as $section) {
             if (isset($validated[$section])) {
                 $merged = array_replace_recursive(PlatformSetting::getValue($section), $validated[$section]);
+                if ($section === 'registration') {
+                    $merged['free_tier_default_applied'] = true;
+                }
                 PlatformSetting::setValue($section, $merged);
             }
         }
@@ -1355,6 +1725,13 @@ class AdminController extends Controller
             'content_studio.article_drafted' => 'Generated AI Blog Draft',
             'content_studio.article_published' => 'Published Blog Post Live',
             'admin.plan_updated' => 'Admin Updated Plan Tier',
+            'admin.logged_in' => 'Super Admin Signed In',
+            'admin.created_admin' => 'Created New Super Admin',
+            'admin.created_user' => 'Admin Created User Account',
+            'admin.reset_password' => 'Admin Reset Account Password',
+            'billing.bkash_payment_submitted' => 'Submitted bKash Upgrade Payment',
+            'admin.payment_approved' => 'Admin Approved bKash Payment',
+            'admin.payment_rejected' => 'Admin Rejected bKash Payment',
         ];
 
         return $map[$action] ?? ucwords(str_replace(['.', '_'], ' ', $action));
@@ -1363,6 +1740,26 @@ class AdminController extends Controller
     private function describeAuditLog(AuditLog $log, ?string $domain): string
     {
         $vals = is_array($log->new_values) ? $log->new_values : [];
+
+        if ($log->action === 'billing.bkash_payment_submitted') {
+            $trx = $vals['transaction_id'] ?? '';
+            $num = $vals['sender_bkash_number'] ?? '';
+            $bdt = isset($vals['amount_bdt']) ? '৳' . number_format((int) $vals['amount_bdt']) : '';
+            $plan = $vals['plan_id'] ?? '';
+            return "bKash {$bdt} for {$plan} • From {$num} • TrxID {$trx}";
+        }
+
+        if ($log->action === 'admin.payment_approved') {
+            $trx = $vals['transaction_id'] ?? '';
+            $plan = $vals['plan_id'] ?? '';
+            return "Approved bKash TrxID {$trx} → Upgraded workspace to {$plan}";
+        }
+
+        if ($log->action === 'admin.payment_rejected') {
+            $trx = $vals['transaction_id'] ?? '';
+            $reason = $vals['reason'] ?? '';
+            return "Rejected bKash TrxID {$trx}" . ($reason ? " ({$reason})" : '');
+        }
 
         if ($log->action === 'admin.plan_updated') {
             $from = $vals['old_plan'] ?? 'previous';

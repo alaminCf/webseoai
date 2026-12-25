@@ -216,4 +216,140 @@ class AdminManagementAndPlanGatesTest extends TestCase
         $globalRes->assertOk();
         $this->assertGreaterThanOrEqual(2, count($globalRes->json('data.events')));
     }
+
+    public function test_legacy_agency_pro_registration_setting_auto_migrates_to_free_plan(): void
+    {
+        $this->createAdminUser();
+
+        // Simulate a legacy DB row stored before the Free Plan existed
+        \App\Models\PlatformSetting::setValue('registration', [
+            'allow_public_registration' => true,
+            'default_signup_plan' => 'agency_pro',
+        ]);
+
+        $res = $this->postJson('/api/v1/auth/register', [
+            'name' => 'Legacy Fix User',
+            'email' => 'legacyfix@example.com',
+            'password' => 'Password123',
+            'password_confirmation' => 'Password123',
+        ]);
+
+        $res->assertCreated();
+        $res->assertJsonPath('data.current_organization.effective_plan_id', 'free');
+    }
+
+    public function test_bkash_payment_request_submission_and_admin_approval_upgrades_plan(): void
+    {
+        [$admin] = $this->createAdminUser();
+
+        $user = User::factory()->create(['is_super_admin' => false, 'status' => 'active']);
+        $org = Organization::create([
+            'name' => 'Dhaka Agency',
+            'slug' => 'dhaka-agency',
+            'billing_plan' => 'free',
+        ]);
+        OrganizationMember::create([
+            'organization_id' => $org->id,
+            'user_id' => $user->id,
+            'role' => OrganizationMember::ROLE_OWNER,
+        ]);
+
+        Sanctum::actingAs($user);
+        $headers = ['X-Organization-Id' => (string) $org->id];
+
+        // 1. Check bKash payment config exposes receiver 01610296460
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/billing/payment-config')
+            ->assertOk()
+            ->assertJsonPath('data.bkash_number', '01610296460');
+
+        // 2. User submits bKash Send Money proof
+        $subRes = $this->withHeaders($headers)
+            ->postJson('/api/v1/billing/payment-requests', [
+                'plan_id' => 'starter',
+                'billing_cycle' => 'monthly',
+                'sender_bkash_number' => '01712345678',
+                'transaction_id' => 'BH99TEST01',
+                'note' => 'Paid from personal bKash',
+            ]);
+
+        $subRes->assertCreated()
+            ->assertJsonPath('data.request.status', 'pending')
+            ->assertJsonPath('data.request.receiver_number', '01610296460')
+            ->assertJsonPath('data.request.sender_bkash_number', '01712345678')
+            ->assertJsonPath('data.request.transaction_id', 'BH99TEST01');
+
+        $paymentId = $subRes->json('data.request.id');
+
+        // 3. Duplicate TrxID is blocked
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/billing/payment-requests', [
+                'plan_id' => 'starter',
+                'billing_cycle' => 'monthly',
+                'sender_bkash_number' => '01712345678',
+                'transaction_id' => 'BH99TEST01',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'DUPLICATE_TRANSACTION_ID');
+
+        // 4. Super Admin sees pending payment & approves -> plan upgrades immediately!
+        Sanctum::actingAs($admin);
+        $this->getJson('/api/v1/admin/payment-requests?status=pending')
+            ->assertOk()
+            ->assertJsonPath('data.counts.pending', 1);
+
+        $this->postJson("/api/v1/admin/payment-requests/{$paymentId}/approve")
+            ->assertOk()
+            ->assertJsonPath('data.request.status', 'approved');
+
+        $this->assertSame('starter', $org->fresh()->getEffectivePlanId());
+    }
+
+    public function test_standalone_admin_login_blocks_regular_users_and_supports_creating_new_admin(): void
+    {
+        [$admin] = $this->createAdminUser();
+        $admin->update(['password' => \Illuminate\Support\Facades\Hash::make('AdminPass123')]);
+
+        $regular = User::factory()->create([
+            'email' => 'normal@example.com',
+            'password' => \Illuminate\Support\Facades\Hash::make('UserPass123'),
+            'is_super_admin' => false,
+            'status' => 'active',
+        ]);
+
+        // 1. Regular user is rejected at /admin/auth/login
+        $this->postJson('/api/v1/admin/auth/login', [
+            'email' => 'normal@example.com',
+            'password' => 'UserPass123',
+        ])
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'ADMIN_ACCESS_REQUIRED');
+
+        // 2. Super Admin logs in with email + password
+        $loginRes = $this->postJson('/api/v1/admin/auth/login', [
+            'email' => $admin->email,
+            'password' => 'AdminPass123',
+        ]);
+        $loginRes->assertOk()->assertJsonPath('data.admin.is_super_admin', true);
+        $adminToken = $loginRes->json('data.token');
+
+        // 3. Super Admin creates a brand-new Admin account
+        $createRes = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson('/api/v1/admin/admins', [
+                'name' => 'Second Admin',
+                'email' => 'ops.admin@techboloy.com',
+                'password' => 'OpsAdmin123',
+                'is_super_admin' => true,
+            ]);
+        $createRes->assertCreated();
+
+        // 4. Newly created Admin logs in independently at /admin/auth/login
+        $this->postJson('/api/v1/admin/auth/login', [
+            'email' => 'ops.admin@techboloy.com',
+            'password' => 'OpsAdmin123',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.admin.email', 'ops.admin@techboloy.com')
+            ->assertJsonPath('data.admin.is_super_admin', true);
+    }
 }

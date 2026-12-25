@@ -160,23 +160,11 @@ export function BillingAndAgencyView({ selectedWebsite }: BillingAndAgencyViewPr
     if (activeTab === 'whitelabel') loadBrandingData();
   }, [activeTab, loadBillingData, loadClientData, loadBrandingData]);
 
-  // Handle Checkout Upgrade
+  // Handle Upgrade -> redirect to dedicated bKash Send Money Upgrade Page (no Stripe!)
   const handleUpgradePlan = async (planId: string) => {
     setIsCheckoutLoading(planId);
-    try {
-      const res = await api.post<{ checkout_url: string }>('/billing/checkout-session', {
-        plan_id: planId,
-        billing_cycle: billingCycle,
-      });
-
-      if (res.success && res.data?.checkout_url) {
-        window.open(res.data.checkout_url, '_blank');
-        toast.info('Redirecting to secure Stripe Checkout...');
-      } else {
-        toast.error(res.error?.message || 'Could not initiate checkout.');
-      }
-    } finally {
-      setIsCheckoutLoading(null);
+    if (typeof window !== 'undefined') {
+      window.location.href = `/upgrade?plan=${encodeURIComponent(planId)}&cycle=${encodeURIComponent(billingCycle)}`;
     }
   };
 
@@ -523,13 +511,13 @@ export function BillingAndAgencyView({ selectedWebsite }: BillingAndAgencyViewPr
             </div>
 
             <div className="flex items-center gap-3">
-              <button
-                onClick={handleOpenBillingPortal}
-                className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-lg border border-zinc-700 flex items-center gap-2 transition-all"
+              <a
+                href={`/upgrade?plan=starter&cycle=${billingCycle}`}
+                className="px-4 py-2 bg-[#E2136E] hover:bg-[#c40f5e] text-white text-xs font-bold rounded-lg flex items-center gap-2 transition-all shadow-sm"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Stripe Customer Portal
-              </button>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                Pay with bKash (01610296460)
+              </a>
               <button
                 onClick={loadBillingData}
                 disabled={isLoadingBilling}

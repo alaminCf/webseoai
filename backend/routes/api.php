@@ -69,6 +69,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/reset-password', [AuthController::class, 'resetPassword']);
     });
 
+    // Standalone Super Admin Portal Login (separate email + password login)
+    Route::post('/admin/auth/login', [AdminController::class, 'adminLogin'])->middleware('throttle:20,1');
+
     // Public OAuth Callbacks
     Route::get('/integrations/google-search-console/callback', [SearchConsoleController::class, 'callback']);
     Route::get('/integrations/google-search-console/sandbox-callback', [SearchConsoleController::class, 'callback']);
@@ -101,7 +104,19 @@ Route::prefix('v1')->group(function () {
 
         // Super Admin Control Panel (Protected by super.admin middleware)
         Route::prefix('admin')->middleware('super.admin')->group(function () {
+            Route::get('/auth/me', [AdminController::class, 'adminMe']);
+            Route::post('/auth/logout', [AdminController::class, 'adminLogout']);
             Route::get('/overview', [AdminController::class, 'overview']);
+
+            // Admin Accounts Management
+            Route::get('/admins', [AdminController::class, 'listAdmins']);
+            Route::post('/admins', [AdminController::class, 'createAdminUser']);
+            Route::patch('/users/{user}/password', [AdminController::class, 'resetUserPassword']);
+
+            // Manual bKash Payment Upgrade Verification Queue
+            Route::get('/payment-requests', [AdminController::class, 'listPaymentRequests']);
+            Route::post('/payment-requests/{paymentRequest}/approve', [AdminController::class, 'approvePaymentRequest']);
+            Route::post('/payment-requests/{paymentRequest}/reject', [AdminController::class, 'rejectPaymentRequest']);
 
             // Multi-Key SERP API Pool & Auto-Failover
             Route::get('/serp-keys', [AdminController::class, 'listSerpKeys']);
@@ -458,6 +473,11 @@ Route::prefix('v1')->group(function () {
                 ->middleware('org.role:admin');
             Route::post('/billing/admin-override', [BillingController::class, 'adminOverride'])
                 ->middleware('org.role:owner');
+
+            // Manual bKash Payment Upgrade Flow
+            Route::get('/billing/payment-config', [BillingController::class, 'paymentConfig']);
+            Route::get('/billing/payment-requests', [BillingController::class, 'listPaymentRequests']);
+            Route::post('/billing/payment-requests', [BillingController::class, 'submitPaymentRequest']);
 
             // Phase 7: Client Workspaces & Permissions
             Route::get('/clients/workspaces', [ClientManagementController::class, 'indexWorkspaces']);

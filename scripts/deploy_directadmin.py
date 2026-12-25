@@ -122,6 +122,8 @@ class DirectAdminClient:
 def verify_live_urls(domain: str) -> None:
     urls = [
         f"https://{domain}/",
+        f"https://{domain}/admin",
+        f"https://{domain}/upgrade",
         f"https://{domain}/favicon.ico",
         f"https://{domain}/brand/webseoai-logo.png",
         f"https://{domain}/brand/webseoai-icon.png",

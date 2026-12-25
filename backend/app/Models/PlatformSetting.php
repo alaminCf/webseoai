@@ -34,6 +34,12 @@ class PlatformSetting extends Model
             'registration' => [
                 'allow_public_registration' => (bool) config('app.allow_public_registration', true),
                 'default_signup_plan' => (string) config('saas.default_signup_plan', 'free'),
+                'free_tier_default_applied' => true,
+            ],
+            'payment' => [
+                'bkash_number' => '01610296460',
+                'bkash_type' => 'Personal (Send Money)',
+                'usd_to_bdt_rate' => 120,
             ],
         ];
     }
@@ -50,7 +56,20 @@ class PlatformSetting extends Model
             }
 
             if (is_array($defaultVal) && is_array($row->value)) {
-                return array_replace_recursive($defaultVal, $row->value);
+                $merged = array_replace_recursive($defaultVal, $row->value);
+
+                // One-time automatic migration: legacy DB rows saved before the Free Plan existed
+                // stored default_signup_plan='agency_pro'. Upgrade those legacy rows to 'free' once,
+                // while still honoring any explicit Admin changes going forward.
+                if ($key === 'registration' && empty($row->value['free_tier_default_applied'])) {
+                    if (($merged['default_signup_plan'] ?? '') === 'agency_pro') {
+                        $merged['default_signup_plan'] = 'free';
+                    }
+                    $merged['free_tier_default_applied'] = true;
+                    $row->update(['value' => $merged]);
+                }
+
+                return $merged;
             }
 
             return $row->value;

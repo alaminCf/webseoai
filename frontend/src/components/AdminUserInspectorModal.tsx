@@ -25,6 +25,10 @@ interface AdminUserInspectorModalProps {
   userId: number | null;
   onClose: () => void;
   onPlanChanged?: () => void;
+  apiClient?: {
+    get: typeof api.get;
+    patch: typeof api.patch;
+  };
 }
 
 const PLAN_OPTIONS = [
@@ -75,7 +79,9 @@ export function AdminUserInspectorModal({
   userId,
   onClose,
   onPlanChanged,
+  apiClient,
 }: AdminUserInspectorModalProps) {
+  const client = apiClient || api;
   const toast = useToast();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -88,7 +94,7 @@ export function AdminUserInspectorModal({
     if (!userId) return;
     setLoading(true);
     try {
-      const res = await api.get<any>(`/admin/users/${userId}/activity`);
+      const res = await client.get<any>(`/admin/users/${userId}/activity`);
       if (res.success && res.data) {
         setData(res.data);
         setSelectedPlan(res.data.user?.primary_plan || 'free');
@@ -115,7 +121,7 @@ export function AdminUserInspectorModal({
     const planToApply = planOverride || selectedPlan;
     setSavingPlan(true);
     try {
-      const res = await api.patch<any>(`/admin/users/${userId}/plan`, {
+      const res = await client.patch<any>(`/admin/users/${userId}/plan`, {
         billing_plan: planToApply,
         organization_id: orgId,
         note: planNote.trim() || undefined,
