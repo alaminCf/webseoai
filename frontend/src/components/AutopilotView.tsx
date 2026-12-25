@@ -28,6 +28,8 @@ import {
 } from 'lucide-react';
 import { Website, AutomationRule, WorkflowRun, WorkflowApproval } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
+import { UpgradeGateCard } from './UpgradeGateCard';
 import { getApiBaseUrl } from '@/lib/api';
 
 interface AutopilotViewProps {
@@ -37,6 +39,8 @@ interface AutopilotViewProps {
 
 export function AutopilotView({ website, onNavigateToApprovals }: AutopilotViewProps) {
   const { currentOrganization, user } = useAuth();
+  const { has, planName } = usePlanCapabilities();
+  const canUseAutopilot = has('autopilot');
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [approvals, setApprovals] = useState<WorkflowApproval[]>([]);
@@ -350,6 +354,25 @@ export function AutopilotView({ website, onNavigateToApprovals }: AutopilotViewP
         <Zap className="w-10 h-10 text-zinc-600 mx-auto mb-3" />
         <h3 className="text-base font-semibold text-zinc-200">No Website Selected</h3>
         <p className="text-xs text-zinc-500 mt-1">Select a verified website to configure Autopilot rules and automated workflows.</p>
+      </div>
+    );
+  }
+
+  if (!canUseAutopilot) {
+    return (
+      <div className="space-y-6">
+        <UpgradeGateCard
+          title="Unlock Autonomous SEO Autopilot & Workflow Engine"
+          description="Schedule recurring technical crawls, automatic keyword decay detection, permission-gated CMS write rules, and webhook alerts on Agency Pro."
+          requiredPlan="agency_pro"
+          currentPlanName={planName}
+          highlights={[
+            'Scheduled daily technical SEO & Core Web Vitals monitors',
+            'Human-in-the-loop approval workflows & dry-run previews',
+            'Automated CMS execution with rollback snapshots',
+            'Webhook notifications & cost budget guardrails',
+          ]}
+        />
       </div>
     );
   }

@@ -4,8 +4,10 @@ namespace App\Domain\Billing;
 
 use App\Domain\Billing\Exceptions\QuotaExceededException;
 use App\Models\AiUsageLog;
+use App\Models\AuditRun;
 use App\Models\ContentArticle;
 use App\Models\CrawledPage;
+use App\Models\CrawlJob;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\Website;
@@ -62,7 +64,7 @@ class QuotaEnforcementService
         $startOfMonth = Carbon::now()->startOfMonth();
         $usedThisMonth = (int) AiUsageLog::where('organization_id', $org->id)
             ->where('created_at', '>=', $startOfMonth)
-            ->sum('tokens_total');
+            ->sum('total_tokens');
 
         if (($usedThisMonth + $tokensRequested) > $limit) {
             throw new QuotaExceededException(
@@ -171,7 +173,7 @@ class QuotaEnforcementService
         // 3. AI Tokens used this month
         $tokensUsedThisMonth = (int) AiUsageLog::where('organization_id', $org->id)
             ->where('created_at', '>=', $startOfMonth)
-            ->sum('tokens_total');
+            ->sum('total_tokens');
 
         // 4. Articles generated this month
         $articlesThisMonth = ContentArticle::whereHas('website', function ($q) use ($org) {
@@ -181,6 +183,13 @@ class QuotaEnforcementService
         // 5. Team seats
         $membersCount = OrganizationMember::where('organization_id', $org->id)->count();
 
+        // 5b. Audits run this month
+        $auditsThisMonth = CrawlJob::where('organization_id', $org->id)
+            ->where('created_at', '>=', $startOfMonth)
+            ->whereNotIn('status', [CrawlJob::STATUS_CANCELLED])
+            ->count();
+        $maxAuditsMonthly = (int) ($plan['max_audits_monthly'] ?? 15);
+
         // 6. Subscription details
         $subscription = $org->subscription;
 
@@ -188,8 +197,8 @@ class QuotaEnforcementService
             'organization_id' => $org->id,
             'organization_name' => $org->name,
             'plan' => [
-                'id' => $plan['id'] ?? 'starter',
-                'name' => $plan['name'] ?? 'Starter Plan',
+                'id' => $plan['id'] ?? 'free',
+                'name' => $plan['name'] ?? 'Free Plan',
                 'description' => $plan['description'] ?? '',
                 'price_monthly' => $plan['price_monthly'] ?? 0,
                 'price_yearly' => $plan['price_yearly'] ?? 0,
@@ -206,40 +215,51 @@ class QuotaEnforcementService
             'quotas' => [
                 'websites' => [
                     'used' => $websitesCount,
-                    'limit' => $plan['max_websites'] ?? 3,
-                    'remaining' => max(0, ($plan['max_websites'] ?? 3) - $websitesCount),
-                    'percentage' => min(100, round(($websitesCount / max(1, $plan['max_websites'] ?? 3)) * 100)),
+                    'limit' => $plan['max_websites'] ?? 1,
+                    'remaining' => max(0, ($plan['max_websites'] ?? 1) - $websitesCount),
+                    'percentage' => min(100, round(($websitesCount / max(1, $plan['max_websites'] ?? 1)) * 100)),
+                ],
+                'audits' => [
+                    'used' => $auditsThisMonth,
+                    'limit' => $maxAuditsMonthly,
+                    'remaining' => max(0, $maxAuditsMonthly - $auditsThisMonth),
+                    'percentage' => min(100, round(($auditsThisMonth / max(1, $maxAuditsMonthly)) * 100)),
                 ],
                 'crawl_pages' => [
                     'used' => $crawledPagesThisMonth,
-                    'limit' => $plan['max_crawl_pages'] ?? 250,
-                    'remaining' => max(0, ($plan['max_crawl_pages'] ?? 250) - $crawledPagesThisMonth),
-                    'percentage' => min(100, round(($crawledPagesThisMonth / max(1, $plan['max_crawl_pages'] ?? 250)) * 100)),
+                    'limit' => $plan['max_crawl_pages'] ?? 25,
+                    'remaining' => max(0, ($plan['max_crawl_pages'] ?? 25) - $crawledPagesThisMonth),
+                    'percentage' => min(100, round(($crawledPagesThisMonth / max(1, $plan['max_crawl_pages'] ?? 25)) * 100)),
                 ],
                 'ai_tokens' => [
                     'used' => $tokensUsedThisMonth,
-                    'limit' => $plan['max_ai_tokens_monthly'] ?? 50_000,
-                    'remaining' => max(0, ($plan['max_ai_tokens_monthly'] ?? 50_000) - $tokensUsedThisMonth),
-                    'percentage' => min(100, round(($tokensUsedThisMonth / max(1, $plan['max_ai_tokens_monthly'] ?? 50_000)) * 100)),
+                    'limit' => $plan['max_ai_tokens_monthly'] ?? 0,
+                    'remaining' => max(0, ($plan['max_ai_tokens_monthly'] ?? 0) - $tokensUsedThisMonth),
+                    'percentage' => ($plan['max_ai_tokens_monthly'] ?? 0) > 0
+                        ? min(100, round(($tokensUsedThisMonth / $plan['max_ai_tokens_monthly']) * 100))
+                        : 0,
                 ],
                 'articles' => [
                     'used' => $articlesThisMonth,
-                    'limit' => $plan['max_articles_monthly'] ?? 10,
-                    'remaining' => max(0, ($plan['max_articles_monthly'] ?? 10) - $articlesThisMonth),
-                    'percentage' => min(100, round(($articlesThisMonth / max(1, $plan['max_articles_monthly'] ?? 10)) * 100)),
+                    'limit' => $plan['max_articles_monthly'] ?? 0,
+                    'remaining' => max(0, ($plan['max_articles_monthly'] ?? 0) - $articlesThisMonth),
+                    'percentage' => ($plan['max_articles_monthly'] ?? 0) > 0
+                        ? min(100, round(($articlesThisMonth / $plan['max_articles_monthly']) * 100))
+                        : 0,
                 ],
                 'team_seats' => [
                     'used' => $membersCount,
-                    'limit' => $plan['max_team_seats'] ?? 2,
-                    'remaining' => max(0, ($plan['max_team_seats'] ?? 2) - $membersCount),
-                    'percentage' => min(100, round(($membersCount / max(1, $plan['max_team_seats'] ?? 2)) * 100)),
+                    'limit' => $plan['max_team_seats'] ?? 1,
+                    'remaining' => max(0, ($plan['max_team_seats'] ?? 1) - $membersCount),
+                    'percentage' => min(100, round(($membersCount / max(1, $plan['max_team_seats'] ?? 1)) * 100)),
                 ],
             ],
+            'capabilities' => $org->getCapabilities(),
             'features' => [
                 'supports_cms_write' => (bool) ($plan['supports_cms_write'] ?? false),
                 'supports_white_label' => (bool) ($plan['supports_white_label'] ?? false),
                 'supports_webhooks' => (bool) ($plan['supports_webhooks'] ?? false),
-                'crawl_frequency' => $plan['crawl_frequency'] ?? 'weekly',
+                'crawl_frequency' => $plan['crawl_frequency'] ?? 'manual',
             ],
         ];
     }

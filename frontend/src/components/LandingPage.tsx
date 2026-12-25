@@ -134,15 +134,39 @@ const WORKFLOW_STEPS = [
 
 const PRICING_PLANS = [
   {
+    id: 'free',
+    name: 'Free Plan',
+    tagline: 'Test your website speed and run your first health audit completely free.',
+    priceMonthly: 0,
+    priceYearlyTotal: 0,
+    priceYearlyPerMonth: 0,
+    savingsBadge: 'Free Forever',
+    popular: false,
+    cta: 'Start Free Now',
+    limits: [
+      { label: 'Active Websites', value: '1 site' },
+      { label: 'Site Audits', value: '1 summary' },
+      { label: 'Speed Lab', value: 'Score View' },
+      { label: 'Optimization', value: 'Upgrade' },
+    ],
+    features: [
+      '1 active website with live homepage viewport preview',
+      'Unlimited Mobile + Desktop Speed Tests (score & CWV view)',
+      '1 Technical Site Audit summary (Overall Health Score)',
+      'Google Search Console read-only connection',
+      'Upgrade anytime for Speed Optimization, Detailed Audit Reports & AI Blogs',
+    ],
+  },
+  {
     id: 'starter',
     name: 'Starter Plan',
-    tagline: 'For independent consultants, founders, and boutique websites.',
+    tagline: 'Unlock full audit issue reports, speed optimization tools & AI blogs.',
     priceMonthly: 49,
     priceYearlyTotal: 470,
     priceYearlyPerMonth: 39,
     savingsBadge: 'Save 20%',
     popular: false,
-    cta: 'Start with Starter',
+    cta: 'Upgrade to Starter',
     limits: [
       { label: 'Active Websites', value: 'Up to 3' },
       { label: 'Pages / Audit', value: '250 pages' },
@@ -150,20 +174,19 @@ const PRICING_PLANS = [
       { label: 'Team Seats', value: '2 seats' },
     ],
     features: [
-      'Up to 3 active websites with live homepage previews',
-      '250 crawled pages per technical SEO audit',
-      'Weekly automated technical audit schedule',
-      '50,000 AI tokens & 10 SEO blog posts / month',
-      'Dual-Device Mobile + Desktop Speed Lab',
-      'Google Search Console analytics & Live Traffic',
-      'Standard executive PDF & CSV report exports',
+      'Up to 3 active websites (250 crawled pages / audit)',
+      'Full Site Audit Detail Reports, Affected URLs & Fix Playbooks',
+      'Speed Fix Playbooks, Code Kit & WebP Image Compressor',
+      '10 AI SEO blog articles / month with custom topic banners',
+      'Competitor Intelligence & Geo-Located Rank Checker',
+      'Before/After Audit Compare + CSV & PDF exports',
       '2 team member seats with workspace isolation',
     ],
   },
   {
     id: 'agency_pro',
     name: 'Agency Pro',
-    tagline: 'Complete AI SEO automation & 1-click publishing for growth agencies.',
+    tagline: 'Live 1-click speed auto-optimize, blog auto-publish & white-label agency hub.',
     priceMonthly: 199,
     priceYearlyTotal: 1990,
     priceYearlyPerMonth: 166,
@@ -177,14 +200,13 @@ const PRICING_PLANS = [
       { label: 'Team Seats', value: '10 seats' },
     ],
     features: [
-      'Up to 15 active client websites',
-      '5,000 crawled pages per audit with daily automation',
-      '500,000 AI tokens & 100 AI blog posts + custom banners / mo',
-      '1-Click publish to WordPress, Shopify & Custom Admin Panels',
-      'White-label branded PDF & CSV reports (custom logo & theme)',
-      'Client workspaces & external approval sign-off links',
-      'Full Autopilot rules engine & webhook integrations',
-      '10 team member seats with role-based permissions',
+      'Up to 15 active client websites (5,000 pages / audit)',
+      'Live 1-Click Speed Auto-Optimize (WP, Shopify, Cloudflare)',
+      '100 AI blog posts + bespoke topic banners / month',
+      '1-Click Auto-Publish to WordPress, Shopify & Admin Panels',
+      'Autonomous SEO Autopilot rules & webhook alerts',
+      'White-label branded reports (custom logo, theme & footer)',
+      'Client workspaces, approval links & 10 team seats',
     ],
   },
   {
@@ -206,12 +228,11 @@ const PRICING_PLANS = [
     features: [
       'Up to 100 active websites & unlimited crawl schedules',
       '50,000 crawled pages per audit with priority queue',
-      '5,000,000 AI tokens & 1,000 AI blog posts / month',
-      'Full CMS execution with before/after snapshots & rollback logs',
-      'Complete custom white-label agency branding across exports',
-      'Unlimited client workspaces & approval sign-off portals',
+      '1,000 AI blog posts / month + 5M AI tokens',
+      'Full CMS & Speed execution with rollback snapshots',
+      'Complete custom white-label agency branding',
       '50 team member seats with website-level ACL controls',
-      'Priority queue processing & dedicated technical support',
+      'Dedicated technical onboarding & priority support',
     ],
   },
 ];
@@ -281,6 +302,13 @@ const JSON_LD_GRAPH = {
         'Autonomous AI SEO automation platform featuring live visual website auditing, dual-device Core Web Vitals speed lab, Google Search Console intelligence, AI blog & custom banner studio with 1-click CMS publishing, rank tracking, and white-label agency reports.',
       publisher: { '@id': 'https://webseoai.techboloy.com/#organization' },
       offers: [
+        {
+          '@type': 'Offer',
+          name: 'Free Plan',
+          price: '0',
+          priceCurrency: 'USD',
+          url: 'https://webseoai.techboloy.com/#pricing',
+        },
         {
           '@type': 'Offer',
           name: 'Starter Plan',
@@ -892,31 +920,32 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch">
               {PRICING_PLANS.map((plan) => {
+                const isFreePlan = plan.priceMonthly === 0;
                 const displayPrice =
                   billingCycle === 'yearly' ? plan.priceYearlyPerMonth : plan.priceMonthly;
                 return (
                   <div
                     key={plan.id}
-                    className={`relative rounded-3xl p-7 flex flex-col justify-between transition ${
+                    className={`relative rounded-3xl p-6 flex flex-col justify-between transition ${
                       plan.popular
                         ? 'bg-gradient-to-b from-emerald-950/40 via-zinc-950 to-zinc-950 border-2 border-emerald-500/60 shadow-2xl shadow-emerald-950/30'
                         : 'bg-zinc-950 border border-zinc-800/90 shadow-lg'
                     }`}
                   >
                     {plan.popular && (
-                      <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-extrabold uppercase tracking-wider shadow-lg">
-                        Most Popular for Agencies
+                      <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-extrabold uppercase tracking-wider shadow-lg whitespace-nowrap">
+                        Most Popular
                       </div>
                     )}
 
-                    <div className="space-y-6">
+                    <div className="space-y-5">
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <h3 className="text-lg font-extrabold text-zinc-100">{plan.name}</h3>
-                          {billingCycle === 'yearly' && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                          {(billingCycle === 'yearly' || isFreePlan) && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
                               {plan.savingsBadge}
                             </span>
                           )}
@@ -929,12 +958,14 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
                           <span className="text-4xl font-extrabold tracking-tight text-zinc-100 font-mono">
                             ${displayPrice}
                           </span>
-                          <span className="text-xs text-zinc-400">/ month</span>
+                          <span className="text-xs text-zinc-400">{isFreePlan ? '/ forever' : '/ month'}</span>
                         </div>
                         <div className="text-[11px] text-zinc-500 mt-1">
-                          {billingCycle === 'yearly'
-                            ? `Billed $${plan.priceYearlyTotal.toLocaleString()} annually`
-                            : `Or $${plan.priceYearlyTotal.toLocaleString()}/year (${plan.savingsBadge.toLowerCase()})`}
+                          {isFreePlan
+                            ? 'No credit card required • Upgrade anytime'
+                            : billingCycle === 'yearly'
+                              ? `Billed $${plan.priceYearlyTotal.toLocaleString()} annually`
+                              : `Or $${plan.priceYearlyTotal.toLocaleString()}/year (${plan.savingsBadge.toLowerCase()})`}
                         </div>
                       </div>
 

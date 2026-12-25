@@ -6,6 +6,7 @@ use App\Domain\SpeedOptimizer\Services\SpeedAutoOptimizerService;
 use App\Domain\SpeedOptimizer\Services\SpeedOptimizationEngineService;
 use App\Domain\TechnicalSeo\Services\CoreWebVitalsService;
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\SpeedOptimizationExecution;
@@ -89,6 +90,23 @@ class SpeedOptimizerController extends Controller
             (bool) ($validated['skip_external_http'] ?? false)
         );
 
+        AuditLog::record(
+            $website->organization_id,
+            $request->user()?->id,
+            'speed.tested',
+            $run,
+            null,
+            [
+                'website_id' => $website->id,
+                'domain' => $website->domain,
+                'url' => $run->url,
+                'mobile_score' => $run->mobile_score,
+                'desktop_score' => $run->desktop_score,
+                'issues_count' => $run->issues_count,
+            ],
+            $request
+        );
+
         return $this->success($run, null, 201);
     }
 
@@ -96,6 +114,9 @@ class SpeedOptimizerController extends Controller
     {
         $this->authorizeWebsite($request, $website);
         $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+        if ($denied = $this->requireCapability($request, 'speed_optimize', 'Speed Optimization Playbooks', 'starter')) {
+            return $denied;
+        }
         $this->ensureBelongsToWebsite($task->website_id, $website->id);
 
         $validated = $request->validate([
@@ -110,6 +131,9 @@ class SpeedOptimizerController extends Controller
     {
         $this->authorizeWebsite($request, $website);
         $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+        if ($denied = $this->requireCapability($request, 'speed_optimize', 'Speed Optimization Actions', 'starter')) {
+            return $denied;
+        }
         $this->ensureBelongsToWebsite($task->website_id, $website->id);
 
         $rec = $this->speedService->pushTaskToActionPlan($website, $task);
@@ -120,6 +144,9 @@ class SpeedOptimizerController extends Controller
     {
         $this->authorizeWebsite($request, $website);
         $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+        if ($denied = $this->requireCapability($request, 'speed_optimize', 'Speed Optimization Actions', 'starter')) {
+            return $denied;
+        }
         $this->ensureBelongsToWebsite($run->website_id, $website->id);
 
         $openTasks = $run->tasks()->where('status', 'open')->whereNull('saved_recommendation_id')->get();
@@ -132,9 +159,12 @@ class SpeedOptimizerController extends Controller
         return $this->success(['pushed_count' => $pushed], null, 201);
     }
 
-    public function exportCsv(Request $request, Website $website, SpeedTestRun $run): Response
+    public function exportCsv(Request $request, Website $website, SpeedTestRun $run): Response|JsonResponse
     {
         $this->authorizeWebsite($request, $website);
+        if ($denied = $this->requireCapability($request, 'exports_pdf_csv', 'Speed Report CSV Export', 'starter')) {
+            return $denied;
+        }
         $this->ensureBelongsToWebsite($run->website_id, $website->id);
 
         $csv = $this->speedService->exportRunCsv($run);
@@ -159,6 +189,9 @@ class SpeedOptimizerController extends Controller
     {
         $this->authorizeWebsite($request, $website);
         $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+        if ($denied = $this->requireCapability($request, 'speed_live_auto_optimize', 'Live Speed Auto-Optimize (Cloudflare / CMS)', 'agency_pro')) {
+            return $denied;
+        }
 
         $validated = $request->validate([
             'api_token' => ['required', 'string', 'min:10', 'max:255'],
@@ -193,6 +226,9 @@ class SpeedOptimizerController extends Controller
     {
         $this->authorizeWebsite($request, $website);
         $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+        if ($denied = $this->requireCapability($request, 'speed_live_auto_optimize', 'Live Speed Auto-Optimize', 'agency_pro')) {
+            return $denied;
+        }
 
         $validated = $request->validate([
             'speed_test_run_id' => ['nullable', 'integer'],
@@ -227,6 +263,9 @@ class SpeedOptimizerController extends Controller
     {
         $this->authorizeWebsite($request, $website);
         $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+        if ($denied = $this->requireCapability($request, 'speed_live_auto_optimize', 'Live Speed Auto-Optimize Rollback', 'agency_pro')) {
+            return $denied;
+        }
         $this->ensureBelongsToWebsite($execution->website_id, $website->id);
 
         $updated = $this->autoOptimizer->rollbackExecution($website, $execution);
@@ -271,5 +310,15 @@ class SpeedOptimizerController extends Controller
         if (!$membership || !$membership->hasMinimumRole($minRole)) {
             abort(403, "Insufficient role permissions. Requires at least {$minRole}.");
         }
+    }
+
+    private function requireCapability(Request $request, string $capability, string $featureLabel, string $requiredPlan): ?JsonResponse
+    {
+        /** @var Organization|null $org */
+        $org = $request->attributes->get('organization');
+        if ($org && !$org->hasCapability($capability)) {
+            return $this->planUpgradeRequired($featureLabel, $requiredPlan, $org);
+        }
+        return null;
     }
 }

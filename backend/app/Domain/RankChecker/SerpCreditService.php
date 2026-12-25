@@ -19,11 +19,11 @@ class SerpCreditService
     public function getQuotaStatus(Organization $org): array
     {
         $hasOwnKey = SerperProvider::resolveWorkspaceIntegration($org->id) !== null;
-        $plan = (string) ($org->subscription?->plan_id ?? $org->billing_plan ?? 'agency_pro');
+        $plan = $org->getEffectivePlanId();
         $isInternal = $plan === 'agency_internal';
 
         $planQuotas = PlatformSetting::getValue('serp_quotas');
-        $planLimits = $planQuotas[$plan] ?? $planQuotas['starter'] ?? ['daily' => 10, 'monthly' => 50];
+        $planLimits = $planQuotas[$plan] ?? $planQuotas['free'] ?? $planQuotas['starter'] ?? ['daily' => 3, 'monthly' => 10];
 
         // Allow Super Admin to assign per-workspace custom quota overrides
         $override = is_array($org->settings['serp_quota_override'] ?? null)

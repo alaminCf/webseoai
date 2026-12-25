@@ -70,6 +70,10 @@ class ContentStudioController extends Controller
             return $this->error('Insufficient permissions to generate content briefs.', 'INSUFFICIENT_PERMISSIONS', null, 403);
         }
 
+        if (!$org->hasCapability('ai_content_studio')) {
+            return $this->planUpgradeRequired('AI Content Studio', 'starter', $org);
+        }
+
         $website = Website::where('organization_id', $org->id)->where('id', $websiteId)->first();
         if (!$website) {
             return $this->error('Website not found.', 'WEBSITE_NOT_FOUND', null, 404);
@@ -165,6 +169,10 @@ class ContentStudioController extends Controller
 
         if (!$membership->hasMinimumRole(OrganizationMember::ROLE_EDITOR)) {
             return $this->error('Insufficient permissions to generate articles.', 'INSUFFICIENT_PERMISSIONS', null, 403);
+        }
+
+        if (!$org->hasCapability('ai_content_studio')) {
+            return $this->planUpgradeRequired('AI Blog Content Generation', 'starter', $org);
         }
 
         $website = Website::where('organization_id', $org->id)->where('id', $websiteId)->first();
@@ -545,6 +553,10 @@ class ContentStudioController extends Controller
             return $this->error('Insufficient permissions to generate blog posts.', 'INSUFFICIENT_PERMISSIONS', null, 403);
         }
 
+        if (!$org->hasCapability('ai_content_studio')) {
+            return $this->planUpgradeRequired('AI Blog Post Generator', 'starter', $org);
+        }
+
         $website = Website::where('organization_id', $org->id)->where('id', $websiteId)->first();
         if (!$website) {
             return $this->error('Website not found.', 'WEBSITE_NOT_FOUND', null, 404);
@@ -858,6 +870,15 @@ class ContentStudioController extends Controller
 
         if (!$membership->hasMinimumRole(OrganizationMember::ROLE_SEO_MANAGER) && !$article->website->userCan($request->user(), 'publish')) {
             return $this->error('Only SEO Managers, Admins, or Owners with publish permission can publish blog posts live.', 'INSUFFICIENT_PERMISSIONS', null, 403);
+        }
+
+        if (!$org->hasCapability('cms_auto_publish')) {
+            return $this->planUpgradeRequired(
+                '1-Click Live Blog Auto-Publish',
+                'agency_pro',
+                $org,
+                'Direct 1-click blog publishing to WordPress, Shopify, and Website Admin Panels is included in Agency Pro and Enterprise.'
+            );
         }
 
         $validated = $request->validate([

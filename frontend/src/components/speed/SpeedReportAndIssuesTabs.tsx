@@ -14,9 +14,11 @@ import {
   TrendingUp,
   Layers,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import { api, getApiBaseUrl } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
 import { Website } from '@/types';
 import { TechCwvAudit } from '../tech-onpage/types';
 import { SpeedOptimizationTask, SpeedOverviewData, SpeedTestRun } from './types';
@@ -48,6 +50,10 @@ export function SpeedReportTab({
   onSwitchTab: (tab: string) => void;
 }) {
   const toast = useToast();
+  const { has, openBilling } = usePlanCapabilities();
+  const canOptimize = has('speed_optimize');
+  const canLiveAutoOptimize = has('speed_live_auto_optimize');
+  const canExport = has('exports_pdf_csv');
   const [downloadingCsv, setDownloadingCsv] = useState(false);
 
   if (!run) {
@@ -59,6 +65,11 @@ export function SpeedReportTab({
   }
 
   const handleDownloadCsv = async () => {
+    if (!canExport) {
+      toast.info('Upgrade to Starter Plan to export Speed Reports (CSV & PDF).');
+      openBilling();
+      return;
+    }
     setDownloadingCsv(true);
     try {
       const token = api.getToken();
@@ -178,23 +189,33 @@ export function SpeedReportTab({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => onSwitchTab('auto_optimize')}
+            onClick={() => onSwitchTab(canLiveAutoOptimize ? 'auto_optimize' : canOptimize ? 'auto_optimize' : 'issues')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
           >
-            <Zap className="w-3.5 h-3.5" /> Live Auto-Optimize Website
+            {!canLiveAutoOptimize ? <Lock className="w-3.5 h-3.5" /> : <Zap className="w-3.5 h-3.5" />}
+            {canLiveAutoOptimize ? 'Live Auto-Optimize Website' : 'Optimize Website (Upgrade)'}
           </button>
           <button
             onClick={handleDownloadCsv}
             disabled={downloadingCsv}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold"
           >
-            <Download className="w-3.5 h-3.5" /> {downloadingCsv ? 'Exporting...' : 'CSV Report'}
+            {!canExport ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Download className="w-3.5 h-3.5" />}
+            {downloadingCsv ? 'Exporting...' : 'CSV Report'}
           </button>
           <button
-            onClick={handlePrintReport}
+            onClick={() => {
+              if (!canExport) {
+                toast.info('Upgrade to Starter Plan to print/export PDF reports.');
+                openBilling();
+                return;
+              }
+              handlePrintReport();
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold"
           >
-            <Printer className="w-3.5 h-3.5" /> Print / PDF
+            {!canExport ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Printer className="w-3.5 h-3.5" />}
+            Print / PDF
           </button>
         </div>
       </div>

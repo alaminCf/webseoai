@@ -24,22 +24,19 @@ class OrganizationController extends Controller
     {
         $user = $request->user();
 
-        $memberships = OrganizationMember::with('organization')
+        $memberships = OrganizationMember::with('organization.subscription')
             ->where('user_id', $user->id)
             ->get();
 
-        $data = $memberships->map(function ($m) {
-            return [
-                'id' => $m->organization->id,
-                'name' => $m->organization->name,
-                'slug' => $m->organization->slug,
-                'billing_plan' => $m->organization->billing_plan,
-                'role' => $m->role,
-                'websites_count' => $m->organization->websites()->where('is_archived', false)->count(),
-                'members_count' => $m->organization->members()->count(),
-                'created_at' => $m->organization->created_at->toIso8601String(),
-            ];
-        });
+        $data = $memberships
+            ->filter(fn ($m) => $m->organization !== null)
+            ->map(function ($m) {
+                return array_merge($m->organization->toClientSummaryArray($m->role), [
+                    'websites_count' => $m->organization->websites()->where('is_archived', false)->count(),
+                    'members_count' => $m->organization->members()->count(),
+                ]);
+            })
+            ->values();
 
         return $this->success($data);
     }
@@ -58,10 +55,14 @@ class OrganizationController extends Controller
         return DB::transaction(function () use ($validated, $user, $request) {
             $slug = Str::slug($validated['name']) . '-' . Str::random(5);
 
+            $defaultPlan = $user->isSuperAdmin()
+                ? 'agency_internal'
+                : (string) (\App\Models\PlatformSetting::getValue('registration')['default_signup_plan'] ?? config('saas.default_signup_plan', 'free'));
+
             $organization = Organization::create([
                 'name' => $validated['name'],
                 'slug' => $slug,
-                'billing_plan' => 'agency_internal',
+                'billing_plan' => $defaultPlan,
             ]);
 
             OrganizationMember::create([
@@ -80,13 +81,11 @@ class OrganizationController extends Controller
                 $request
             );
 
-            return $this->success([
-                'id' => $organization->id,
-                'name' => $organization->name,
-                'slug' => $organization->slug,
-                'billing_plan' => $organization->billing_plan,
-                'role' => OrganizationMember::ROLE_OWNER,
-            ], null, 201);
+            return $this->success(
+                $organization->toClientSummaryArray(OrganizationMember::ROLE_OWNER),
+                null,
+                201
+            );
         });
     }
 
@@ -100,16 +99,14 @@ class OrganizationController extends Controller
         /** @var OrganizationMember $membership */
         $membership = $request->attributes->get('membership');
 
-        return $this->success([
-            'id' => $org->id,
-            'name' => $org->name,
-            'slug' => $org->slug,
-            'billing_plan' => $org->billing_plan,
-            'current_user_role' => $membership->role,
-            'websites_count' => $org->websites()->where('is_archived', false)->count(),
-            'members_count' => $org->members()->count(),
-            'created_at' => $org->created_at->toIso8601String(),
-        ]);
+        return $this->success(array_merge(
+            $org->toClientSummaryArray($membership->role),
+            [
+                'current_user_role' => $membership->role,
+                'websites_count' => $org->websites()->where('is_archived', false)->count(),
+                'members_count' => $org->members()->count(),
+            ]
+        ));
     }
 
     /**

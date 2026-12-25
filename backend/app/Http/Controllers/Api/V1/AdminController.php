@@ -5,13 +5,19 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\Competitors\Providers\SerperProvider;
 use App\Domain\RankChecker\SerpCreditService;
 use App\Http\Controllers\Controller;
+use App\Models\AiUsageLog;
 use App\Models\AuditLog;
+use App\Models\AuditRun;
+use App\Models\ContentArticle;
+use App\Models\CrawlJob;
 use App\Models\GlobalSerpCache;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\PlatformApiKey;
 use App\Models\PlatformSetting;
 use App\Models\SerpCreditUsage;
+use App\Models\SpeedTestRun;
+use App\Models\Subscription;
 use App\Models\User;
 use App\Models\Website;
 use App\Models\WebsiteIntegration;
@@ -96,6 +102,16 @@ class AdminController extends Controller
                 ];
             });
 
+        $totalAudits = AuditRun::count();
+        $totalSpeedTests = SpeedTestRun::count();
+        $totalArticles = ContentArticle::count();
+        $publishedArticles = ContentArticle::where('status', ContentArticle::STATUS_PUBLISHED)->count();
+
+        $planBreakdown = Organization::with('subscription')->get()
+            ->groupBy(fn (Organization $org) => $org->getEffectivePlanId())
+            ->map(fn ($group) => $group->count())
+            ->toArray();
+
         return $this->success([
             'kpis' => [
                 'total_users' => $totalUsers,
@@ -104,6 +120,10 @@ class AdminController extends Controller
                 'total_organizations' => $totalOrgs,
                 'total_websites' => $totalWebsites,
                 'verified_websites' => $verifiedWebsites,
+                'total_audits' => $totalAudits,
+                'total_speed_tests' => $totalSpeedTests,
+                'total_articles' => $totalArticles,
+                'published_articles' => $publishedArticles,
                 'active_pool_keys' => $activePoolKeys,
                 'exhausted_pool_keys' => $exhaustedPoolKeys,
                 'pool_capacity' => $poolTotalCapacity,
@@ -118,6 +138,13 @@ class AdminController extends Controller
                 'cache_hit_rate_pct' => $cacheHitRate,
                 'active_cache_entries' => $activeCacheEntries,
                 'total_credits_saved' => $totalCreditsSaved,
+            ],
+            'plan_breakdown' => [
+                'free' => (int) ($planBreakdown['free'] ?? 0),
+                'starter' => (int) ($planBreakdown['starter'] ?? 0),
+                'agency_pro' => (int) ($planBreakdown['agency_pro'] ?? 0),
+                'enterprise' => (int) ($planBreakdown['enterprise'] ?? 0),
+                'agency_internal' => (int) ($planBreakdown['agency_internal'] ?? 0),
             ],
             'recent_users' => $recentUsers,
             'top_workspaces' => $topWorkspaces,
@@ -500,7 +527,7 @@ class AdminController extends Controller
             'serp_cache.default_depth' => ['sometimes', 'integer', Rule::in([20, 30, 50, 100])],
             'registration' => ['sometimes', 'array'],
             'registration.allow_public_registration' => ['sometimes', 'boolean'],
-            'registration.default_signup_plan' => ['sometimes', Rule::in(['starter', 'agency_pro', 'enterprise'])],
+            'registration.default_signup_plan' => ['sometimes', Rule::in(['free', 'starter', 'agency_pro', 'enterprise'])],
         ]);
 
         foreach (['serp_quotas', 'serp_cache', 'registration'] as $section) {
@@ -536,8 +563,9 @@ class AdminController extends Controller
     public function listUsers(Request $request): JsonResponse
     {
         $search = trim((string) $request->query('search', ''));
+        $planFilter = trim((string) $request->query('plan', ''));
 
-        $query = User::with(['memberships.organization'])
+        $query = User::with(['memberships.organization.subscription'])
             ->latest();
 
         if ($search !== '') {
@@ -548,10 +576,21 @@ class AdminController extends Controller
         }
 
         $users = $query->limit(200)->get()->map(function (User $u) {
-            $orgIds = $u->memberships->pluck('organization_id')->unique()->values();
-            $websitesCount = $orgIds->isNotEmpty()
-                ? Website::whereIn('organization_id', $orgIds)->count()
-                : 0;
+            $validMemberships = $u->memberships->filter(fn ($m) => $m->organization !== null)->values();
+            $primaryMembership = $validMemberships->firstWhere('role', OrganizationMember::ROLE_OWNER)
+                ?? $validMemberships->first();
+            $primaryOrg = $primaryMembership?->organization;
+            $primaryPlan = $primaryOrg ? $primaryOrg->getEffectivePlan() : ['id' => 'free', 'name' => 'Free Plan'];
+
+            $orgIds = $validMemberships->pluck('organization_id')->unique()->values();
+            $userWebsites = $orgIds->isNotEmpty()
+                ? Website::whereIn('organization_id', $orgIds)->orderByDesc('created_at')->get(['id', 'name', 'domain', 'platform', 'health_score'])
+                : collect();
+
+            $auditsCount = $orgIds->isNotEmpty() ? AuditRun::whereIn('organization_id', $orgIds)->count() : 0;
+            $speedTestsCount = $orgIds->isNotEmpty() ? SpeedTestRun::whereIn('organization_id', $orgIds)->count() : 0;
+            $articlesCount = $orgIds->isNotEmpty() ? ContentArticle::whereIn('organization_id', $orgIds)->count() : 0;
+            $lastAuditLog = AuditLog::where('user_id', $u->id)->orderByDesc('created_at')->first();
 
             return [
                 'id' => $u->id,
@@ -564,21 +603,507 @@ class AdminController extends Controller
                 'is_super_admin' => $u->isSuperAdmin(),
                 'explicit_super_admin' => (bool) $u->is_super_admin,
                 'status' => $u->status ?? 'active',
+                'primary_org_id' => $primaryOrg?->id,
+                'primary_org_name' => $primaryOrg?->name,
+                'primary_plan' => $primaryPlan['id'] ?? 'free',
+                'primary_plan_name' => $primaryPlan['name'] ?? 'Free Plan',
                 'workspaces_count' => $orgIds->count(),
-                'websites_count' => $websitesCount,
-                'workspaces' => $u->memberships
-                    ->filter(fn ($m) => $m->organization !== null)
-                    ->map(fn ($m) => [
-                        'id' => $m->organization->id,
-                        'name' => $m->organization->name,
-                        'plan' => $m->organization->billing_plan,
-                        'role' => $m->role,
-                    ])->values(),
+                'websites_count' => $userWebsites->count(),
+                'website_domains' => $userWebsites->take(4)->pluck('domain')->values(),
+                'audits_count' => $auditsCount,
+                'speed_tests_count' => $speedTestsCount,
+                'articles_count' => $articlesCount,
+                'last_active_at' => $lastAuditLog?->created_at?->toIso8601String() ?? $u->updated_at?->toIso8601String(),
+                'workspaces' => $validMemberships->map(fn ($m) => [
+                    'id' => $m->organization->id,
+                    'name' => $m->organization->name,
+                    'plan' => $m->organization->getEffectivePlanId(),
+                    'plan_name' => $m->organization->getEffectivePlan()['name'] ?? 'Free Plan',
+                    'role' => $m->role,
+                ])->values(),
                 'created_at' => $u->created_at?->toIso8601String(),
             ];
         });
 
-        return $this->success(['users' => $users]);
+        if ($planFilter !== '' && $planFilter !== 'all') {
+            $users = $users->filter(fn ($u) => $u['primary_plan'] === $planFilter)->values();
+        }
+
+        return $this->success(['users' => $users->values()]);
+    }
+
+    /**
+     * 1-Click Super Admin Plan Upgrade/Downgrade directly for a user's workspace.
+     */
+    public function updateUserPlan(Request $request, User $user): JsonResponse
+    {
+        $validated = $request->validate([
+            'billing_plan' => ['required', Rule::in(['free', 'starter', 'agency_pro', 'enterprise', 'agency_internal'])],
+            'organization_id' => ['nullable', 'integer'],
+            'note' => ['nullable', 'string', 'max:250'],
+        ]);
+
+        $membershipQuery = OrganizationMember::with('organization')
+            ->where('user_id', $user->id);
+
+        if (!empty($validated['organization_id'])) {
+            $membershipQuery->where('organization_id', (int) $validated['organization_id']);
+        } else {
+            $membershipQuery->orderByRaw("CASE WHEN role = 'owner' THEN 0 ELSE 1 END");
+        }
+
+        $membership = $membershipQuery->first();
+        $organization = $membership?->organization;
+
+        if (!$organization) {
+            return $this->error('No workspace found for this user.', 'WORKSPACE_NOT_FOUND', null, 404);
+        }
+
+        $oldPlan = $organization->getEffectivePlanId();
+        $newPlan = $validated['billing_plan'];
+
+        $this->applyOrganizationPlanChange($organization, $newPlan, $request->user(), $request, $validated['note'] ?? null);
+
+        $effective = $organization->fresh()->getEffectivePlan();
+
+        return $this->success([
+            'message' => "Updated {$user->name}'s workspace ({$organization->name}) from {$oldPlan} to {$effective['name']}.",
+            'organization_id' => $organization->id,
+            'old_plan' => $oldPlan,
+            'new_plan' => $effective['id'] ?? $newPlan,
+            'new_plan_name' => $effective['name'] ?? $newPlan,
+            'capabilities' => $organization->fresh()->getCapabilities(),
+        ]);
+    }
+
+    /**
+     * Full 360° User Inspector: workspaces, connected websites, audits, speed tests, AI articles & timeline.
+     */
+    public function userActivity(Request $request, User $user): JsonResponse
+    {
+        $user->load(['memberships.organization.subscription']);
+        $validMemberships = $user->memberships->filter(fn ($m) => $m->organization !== null)->values();
+        $orgIds = $validMemberships->pluck('organization_id')->unique()->values();
+
+        $websites = $orgIds->isNotEmpty()
+            ? Website::whereIn('organization_id', $orgIds)->with('organization:id,name')->orderByDesc('created_at')->get()
+            : collect();
+
+        $websiteIds = $websites->pluck('id')->values();
+        $websiteById = $websites->keyBy('id');
+
+        $integrationsBySite = $websiteIds->isNotEmpty()
+            ? WebsiteIntegration::whereIn('website_id', $websiteIds)
+                ->where('status', WebsiteIntegration::STATUS_CONNECTED)
+                ->get()
+                ->groupBy('website_id')
+            : collect();
+
+        $auditCountsBySite = $websiteIds->isNotEmpty()
+            ? AuditRun::selectRaw('website_id, COUNT(*) as cnt')->whereIn('website_id', $websiteIds)->groupBy('website_id')->pluck('cnt', 'website_id')
+            : collect();
+        $speedCountsBySite = $websiteIds->isNotEmpty()
+            ? SpeedTestRun::selectRaw('website_id, COUNT(*) as cnt')->whereIn('website_id', $websiteIds)->groupBy('website_id')->pluck('cnt', 'website_id')
+            : collect();
+        $articleCountsBySite = $websiteIds->isNotEmpty()
+            ? ContentArticle::selectRaw('website_id, COUNT(*) as cnt')->whereIn('website_id', $websiteIds)->groupBy('website_id')->pluck('cnt', 'website_id')
+            : collect();
+
+        $formattedWebsites = $websites->map(function (Website $w) use ($integrationsBySite, $auditCountsBySite, $speedCountsBySite, $articleCountsBySite) {
+            $providers = ($integrationsBySite->get($w->id) ?? collect())->pluck('provider')->all();
+            return [
+                'id' => $w->id,
+                'name' => $w->name,
+                'domain' => $w->domain,
+                'target_url' => $w->target_url,
+                'platform' => $w->platform,
+                'organization_id' => $w->organization_id,
+                'organization_name' => $w->organization?->name ?? 'Workspace',
+                'verification_status' => $w->verification_status,
+                'health_score' => $w->health_score,
+                'gsc_connected' => in_array(WebsiteIntegration::PROVIDER_GSC, $providers, true),
+                'ga4_connected' => in_array(WebsiteIntegration::PROVIDER_GA4, $providers, true),
+                'cms_connected' => count(array_intersect($providers, ['wordpress_rest', 'shopify_graphql', 'custom_webhook'])) > 0,
+                'connected_providers' => $providers,
+                'audits_count' => (int) ($auditCountsBySite[$w->id] ?? 0),
+                'speed_tests_count' => (int) ($speedCountsBySite[$w->id] ?? 0),
+                'articles_count' => (int) ($articleCountsBySite[$w->id] ?? 0),
+                'last_crawled_at' => $w->last_crawled_at?->toIso8601String(),
+                'created_at' => $w->created_at?->toIso8601String(),
+            ];
+        })->values();
+
+        // Recent Speed Tests
+        $speedRuns = $orgIds->isNotEmpty()
+            ? SpeedTestRun::whereIn('organization_id', $orgIds)
+                ->with('website:id,name,domain')
+                ->orderByDesc('tested_at')
+                ->limit(30)
+                ->get()
+            : collect();
+
+        // Recent Technical Audits
+        $audits = $orgIds->isNotEmpty()
+            ? AuditRun::whereIn('organization_id', $orgIds)
+                ->with('website:id,name,domain')
+                ->orderByDesc('created_at')
+                ->limit(30)
+                ->get()
+            : collect();
+
+        // Recent AI Content Articles
+        $articles = $orgIds->isNotEmpty()
+            ? ContentArticle::whereIn('organization_id', $orgIds)
+                ->with('website:id,name,domain')
+                ->orderByDesc('created_at')
+                ->limit(30)
+                ->get()
+            : collect();
+
+        // Audit Logs for this user or their workspaces
+        $auditLogs = AuditLog::with('user:id,name,email', 'organization:id,name')
+            ->where(function ($q) use ($user, $orgIds) {
+                $q->where('user_id', $user->id);
+                if ($orgIds->isNotEmpty()) {
+                    $q->orWhereIn('organization_id', $orgIds);
+                }
+            })
+            ->orderByDesc('created_at')
+            ->limit(80)
+            ->get();
+
+        // Build unified chronological timeline
+        $timeline = collect();
+
+        foreach ($auditLogs as $log) {
+            $siteId = is_array($log->new_values) ? ($log->new_values['website_id'] ?? null) : null;
+            if (!$siteId && $log->auditable_type === Website::class) {
+                $siteId = $log->auditable_id;
+            }
+            $site = $siteId ? $websiteById->get((int) $siteId) : null;
+            $domain = $site?->domain ?? (is_array($log->new_values) ? ($log->new_values['domain'] ?? null) : null);
+
+            $timeline->push([
+                'id' => 'log-' . $log->id,
+                'category' => $this->categorizeAction($log->action),
+                'action' => $log->action,
+                'label' => $this->humanizeAction($log->action),
+                'detail' => $this->describeAuditLog($log, $domain),
+                'domain' => $domain,
+                'organization_name' => $log->organization?->name,
+                'meta' => $log->new_values,
+                'created_at' => $log->created_at?->toIso8601String(),
+            ]);
+        }
+
+        // Also include SpeedTestRuns that weren't logged in AuditLog (legacy runs)
+        $loggedSpeedIds = $auditLogs
+            ->where('action', 'speed.tested')
+            ->pluck('auditable_id')
+            ->filter()
+            ->all();
+
+        foreach ($speedRuns as $run) {
+            if (in_array($run->id, $loggedSpeedIds, true)) {
+                continue;
+            }
+            $timeline->push([
+                'id' => 'speed-' . $run->id,
+                'category' => 'speed',
+                'action' => 'speed.tested',
+                'label' => 'Ran Website Speed Test',
+                'detail' => sprintf(
+                    '%s — Mobile %s/100 • Desktop %s/100 (%d tasks)',
+                    $run->domain ?: ($run->website?->domain ?? $run->url),
+                    $run->mobile_score ?? 'N/A',
+                    $run->desktop_score ?? 'N/A',
+                    $run->issues_count ?? 0
+                ),
+                'domain' => $run->domain ?: $run->website?->domain,
+                'organization_name' => $websiteById->get($run->website_id)?->organization?->name,
+                'meta' => [
+                    'mobile_score' => $run->mobile_score,
+                    'desktop_score' => $run->desktop_score,
+                    'url' => $run->url,
+                ],
+                'created_at' => ($run->tested_at ?? $run->created_at)?->toIso8601String(),
+            ]);
+        }
+
+        // Include AuditRuns
+        foreach ($audits as $a) {
+            $timeline->push([
+                'id' => 'audit-' . $a->id,
+                'category' => 'audits',
+                'action' => 'audit.completed',
+                'label' => 'Completed Site Technical Audit',
+                'detail' => sprintf(
+                    '%s — Health Score %d/100 (%d critical, %d warnings)',
+                    $a->website?->domain ?? 'Website',
+                    $a->overall_score ?? 0,
+                    $a->critical_count ?? 0,
+                    $a->warning_count ?? 0
+                ),
+                'domain' => $a->website?->domain,
+                'organization_name' => $websiteById->get($a->website_id)?->organization?->name,
+                'meta' => [
+                    'overall_score' => $a->overall_score,
+                    'critical_count' => $a->critical_count,
+                    'warning_count' => $a->warning_count,
+                ],
+                'created_at' => $a->created_at?->toIso8601String(),
+            ]);
+        }
+
+        $sortedTimeline = $timeline
+            ->sortByDesc(fn ($item) => $item['created_at'] ?? '')
+            ->take(100)
+            ->values();
+
+        $totalAiTokens = $orgIds->isNotEmpty()
+            ? (int) AiUsageLog::whereIn('organization_id', $orgIds)->sum('total_tokens')
+            : 0;
+
+        $primaryMembership = $validMemberships->firstWhere('role', OrganizationMember::ROLE_OWNER)
+            ?? $validMemberships->first();
+        $primaryOrg = $primaryMembership?->organization;
+
+        return $this->success([
+            'user' => array_merge($user->toProfileArray(), [
+                'explicit_super_admin' => (bool) $user->is_super_admin,
+                'primary_org_id' => $primaryOrg?->id,
+                'primary_plan' => $primaryOrg ? $primaryOrg->getEffectivePlanId() : 'free',
+                'primary_plan_name' => $primaryOrg ? ($primaryOrg->getEffectivePlan()['name'] ?? 'Free Plan') : 'Free Plan',
+            ]),
+            'summary' => [
+                'workspaces_count' => $validMemberships->count(),
+                'websites_count' => $formattedWebsites->count(),
+                'audits_count' => $orgIds->isNotEmpty() ? AuditRun::whereIn('organization_id', $orgIds)->count() : 0,
+                'speed_tests_count' => $orgIds->isNotEmpty() ? SpeedTestRun::whereIn('organization_id', $orgIds)->count() : 0,
+                'articles_count' => $orgIds->isNotEmpty() ? ContentArticle::whereIn('organization_id', $orgIds)->count() : 0,
+                'published_articles_count' => $orgIds->isNotEmpty()
+                    ? ContentArticle::whereIn('organization_id', $orgIds)->where('status', ContentArticle::STATUS_PUBLISHED)->count()
+                    : 0,
+                'ai_tokens_used' => $totalAiTokens,
+            ],
+            'workspaces' => $validMemberships->map(function ($m) {
+                $org = $m->organization;
+                $plan = $org->getEffectivePlan();
+                return [
+                    'id' => $org->id,
+                    'name' => $org->name,
+                    'slug' => $org->slug,
+                    'role' => $m->role,
+                    'billing_plan' => $org->billing_plan,
+                    'effective_plan_id' => $plan['id'] ?? 'free',
+                    'effective_plan_name' => $plan['name'] ?? 'Free Plan',
+                    'websites_count' => $org->websites()->where('is_archived', false)->count(),
+                    'members_count' => $org->members()->count(),
+                ];
+            })->values(),
+            'websites' => $formattedWebsites,
+            'timeline' => $sortedTimeline,
+            'speed_runs' => $speedRuns->map(fn (SpeedTestRun $r) => [
+                'id' => $r->id,
+                'website_id' => $r->website_id,
+                'domain' => $r->domain ?: $r->website?->domain,
+                'url' => $r->url,
+                'mobile_score' => $r->mobile_score,
+                'desktop_score' => $r->desktop_score,
+                'issues_count' => $r->issues_count,
+                'tested_at' => ($r->tested_at ?? $r->created_at)?->toIso8601String(),
+            ])->values(),
+            'audits' => $audits->map(fn (AuditRun $a) => [
+                'id' => $a->id,
+                'website_id' => $a->website_id,
+                'domain' => $a->website?->domain,
+                'overall_score' => $a->overall_score,
+                'technical_score' => $a->technical_score,
+                'content_score' => $a->content_score,
+                'critical_count' => $a->critical_count,
+                'warning_count' => $a->warning_count,
+                'pages_analyzed' => (int) (($a->summary_stats['total_pages_crawled'] ?? 0)),
+                'created_at' => $a->created_at?->toIso8601String(),
+            ])->values(),
+            'articles' => $articles->map(fn (ContentArticle $art) => [
+                'id' => $art->id,
+                'website_id' => $art->website_id,
+                'domain' => $art->website?->domain,
+                'title' => $art->title,
+                'target_keyword' => $art->target_keyword,
+                'status' => $art->status,
+                'word_count' => $art->word_count,
+                'seo_score' => $art->seo_score,
+                'published_url' => $art->published_url,
+                'published_at' => $art->published_at?->toIso8601String(),
+                'created_at' => $art->created_at?->toIso8601String(),
+            ])->values(),
+        ]);
+    }
+
+    /**
+     * Global Platform Activity History across ALL users & websites (filterable by category & search).
+     */
+    public function globalActivity(Request $request): JsonResponse
+    {
+        $category = trim((string) $request->query('category', 'all'));
+        $search = strtolower(trim((string) $request->query('search', '')));
+        $limit = min(150, max(10, (int) $request->query('limit', 80)));
+
+        $websitesById = Website::all(['id', 'name', 'domain', 'organization_id'])->keyBy('id');
+
+        $events = collect();
+
+        // 1. AuditLog entries (logins, registrations, website connects, verifications, crawls, blogs, plan upgrades)
+        $logs = AuditLog::with(['user:id,name,email,avatar_url', 'organization:id,name,billing_plan'])
+            ->orderByDesc('created_at')
+            ->limit(150)
+            ->get();
+
+        $loggedSpeedIds = [];
+
+        foreach ($logs as $log) {
+            if ($log->action === 'speed.tested' && $log->auditable_id) {
+                $loggedSpeedIds[] = $log->auditable_id;
+            }
+            $siteId = is_array($log->new_values) ? ($log->new_values['website_id'] ?? null) : null;
+            if (!$siteId && $log->auditable_type === Website::class) {
+                $siteId = $log->auditable_id;
+            }
+            $site = $siteId ? $websitesById->get((int) $siteId) : null;
+            $domain = $site?->domain ?? (is_array($log->new_values) ? ($log->new_values['domain'] ?? null) : null);
+
+            $events->push([
+                'id' => 'log-' . $log->id,
+                'category' => $this->categorizeAction($log->action),
+                'action' => $log->action,
+                'label' => $this->humanizeAction($log->action),
+                'detail' => $this->describeAuditLog($log, $domain),
+                'user' => $log->user ? [
+                    'id' => $log->user->id,
+                    'name' => $log->user->name,
+                    'email' => $log->user->email,
+                    'avatar_url' => $log->user->avatar_url,
+                ] : null,
+                'organization' => $log->organization ? [
+                    'id' => $log->organization->id,
+                    'name' => $log->organization->name,
+                    'plan' => $log->organization->billing_plan,
+                ] : null,
+                'domain' => $domain,
+                'created_at' => $log->created_at?->toIso8601String(),
+            ]);
+        }
+
+        // 2. Recent Speed Tests (fill in any historical runs not in AuditLog)
+        $speedRuns = SpeedTestRun::with(['website:id,name,domain,organization_id', 'website.organization:id,name,billing_plan'])
+            ->orderByDesc('tested_at')
+            ->limit(60)
+            ->get();
+
+        foreach ($speedRuns as $run) {
+            if (in_array($run->id, $loggedSpeedIds, true)) {
+                continue;
+            }
+            $org = $run->website?->organization;
+            $owner = $org ? OrganizationMember::with('user:id,name,email,avatar_url')
+                ->where('organization_id', $org->id)
+                ->where('role', OrganizationMember::ROLE_OWNER)
+                ->first()?->user : null;
+
+            $domain = $run->domain ?: $run->website?->domain;
+            $events->push([
+                'id' => 'speed-' . $run->id,
+                'category' => 'speed',
+                'action' => 'speed.tested',
+                'label' => 'Ran Website Speed Test',
+                'detail' => sprintf(
+                    '%s — Mobile %s/100 • Desktop %s/100 (%d tasks)',
+                    $domain ?: $run->url,
+                    $run->mobile_score ?? 'N/A',
+                    $run->desktop_score ?? 'N/A',
+                    $run->issues_count ?? 0
+                ),
+                'user' => $owner ? [
+                    'id' => $owner->id,
+                    'name' => $owner->name,
+                    'email' => $owner->email,
+                    'avatar_url' => $owner->avatar_url,
+                ] : null,
+                'organization' => $org ? [
+                    'id' => $org->id,
+                    'name' => $org->name,
+                    'plan' => $org->billing_plan,
+                ] : null,
+                'domain' => $domain,
+                'created_at' => ($run->tested_at ?? $run->created_at)?->toIso8601String(),
+            ]);
+        }
+
+        // 3. Recent Completed Audits
+        $audits = AuditRun::with(['website:id,name,domain,organization_id', 'organization:id,name,billing_plan'])
+            ->orderByDesc('created_at')
+            ->limit(60)
+            ->get();
+
+        foreach ($audits as $a) {
+            $owner = $a->organization_id ? OrganizationMember::with('user:id,name,email,avatar_url')
+                ->where('organization_id', $a->organization_id)
+                ->where('role', OrganizationMember::ROLE_OWNER)
+                ->first()?->user : null;
+
+            $events->push([
+                'id' => 'audit-' . $a->id,
+                'category' => 'audits',
+                'action' => 'audit.completed',
+                'label' => 'Completed Site Audit',
+                'detail' => sprintf(
+                    '%s — Health %d/100 (%d critical, %d warnings)',
+                    $a->website?->domain ?? 'Website',
+                    $a->overall_score ?? 0,
+                    $a->critical_count ?? 0,
+                    $a->warning_count ?? 0
+                ),
+                'user' => $owner ? [
+                    'id' => $owner->id,
+                    'name' => $owner->name,
+                    'email' => $owner->email,
+                    'avatar_url' => $owner->avatar_url,
+                ] : null,
+                'organization' => $a->organization ? [
+                    'id' => $a->organization->id,
+                    'name' => $a->organization->name,
+                    'plan' => $a->organization->billing_plan,
+                ] : null,
+                'domain' => $a->website?->domain,
+                'created_at' => $a->created_at?->toIso8601String(),
+            ]);
+        }
+
+        $filtered = $events
+            ->when($category !== '' && $category !== 'all', fn ($c) => $c->where('category', $category))
+            ->when($search !== '', function ($c) use ($search) {
+                return $c->filter(function ($ev) use ($search) {
+                    $haystack = strtolower(implode(' ', [
+                        $ev['label'] ?? '',
+                        $ev['detail'] ?? '',
+                        $ev['action'] ?? '',
+                        $ev['domain'] ?? '',
+                        $ev['user']['name'] ?? '',
+                        $ev['user']['email'] ?? '',
+                        $ev['organization']['name'] ?? '',
+                    ]));
+                    return str_contains($haystack, $search);
+                });
+            })
+            ->sortByDesc(fn ($e) => $e['created_at'] ?? '')
+            ->take($limit)
+            ->values();
+
+        return $this->success([
+            'events' => $filtered,
+            'total' => $filtered->count(),
+        ]);
     }
 
     /**
@@ -644,7 +1169,8 @@ class AdminController extends Controller
     {
         $search = trim((string) $request->query('search', ''));
 
-        $query = Organization::withCount(['websites', 'members'])
+        $query = Organization::with('subscription')
+            ->withCount(['websites', 'members'])
             ->latest();
 
         if ($search !== '') {
@@ -666,7 +1192,8 @@ class AdminController extends Controller
                 'id' => $org->id,
                 'name' => $org->name,
                 'slug' => $org->slug,
-                'billing_plan' => $org->billing_plan ?? 'starter',
+                'billing_plan' => $org->getEffectivePlanId(),
+                'plan_name' => $org->getEffectivePlan()['name'] ?? 'Free Plan',
                 'websites_count' => (int) $org->websites_count,
                 'members_count' => (int) $org->members_count,
                 'owner' => $ownerMembership?->user ? [
@@ -689,15 +1216,22 @@ class AdminController extends Controller
     public function updateOrganization(Request $request, Organization $organization): JsonResponse
     {
         $validated = $request->validate([
-            'billing_plan' => ['sometimes', Rule::in(['starter', 'agency_pro', 'enterprise', 'agency_internal'])],
+            'billing_plan' => ['sometimes', Rule::in(['free', 'starter', 'agency_pro', 'enterprise', 'agency_internal'])],
             'serp_quota_override' => ['sometimes', 'nullable', 'array'],
             'serp_quota_override.daily' => ['nullable', 'integer', 'min:0', 'max:999999'],
             'serp_quota_override.monthly' => ['nullable', 'integer', 'min:0', 'max:9999999'],
             'reset_serp_usage' => ['sometimes', 'boolean'],
+            'note' => ['nullable', 'string', 'max:250'],
         ]);
 
         if (isset($validated['billing_plan'])) {
-            $organization->billing_plan = $validated['billing_plan'];
+            $this->applyOrganizationPlanChange(
+                $organization,
+                $validated['billing_plan'],
+                $request->user(),
+                $request,
+                $validated['note'] ?? null
+            );
         }
 
         if (array_key_exists('serp_quota_override', $validated)) {
@@ -711,9 +1245,8 @@ class AdminController extends Controller
                 ];
             }
             $organization->settings = $settings;
+            $organization->save();
         }
-
-        $organization->save();
 
         if (!empty($validated['reset_serp_usage'])) {
             SerpCreditUsage::where('organization_id', $organization->id)
@@ -721,16 +1254,156 @@ class AdminController extends Controller
                 ->delete();
         }
 
+        $freshOrg = $organization->fresh();
+        $effectivePlan = $freshOrg->getEffectivePlan();
+
         return $this->success([
-            'message' => "Updated workspace \"{$organization->name}\".",
+            'message' => "Updated workspace \"{$freshOrg->name}\" ({$effectivePlan['name']}).",
             'organization' => [
-                'id' => $organization->id,
-                'name' => $organization->name,
-                'billing_plan' => $organization->billing_plan,
-                'serp_quota' => $this->serpCreditService->getQuotaStatus($organization->fresh()),
-                'serp_quota_override' => $organization->settings['serp_quota_override'] ?? null,
+                'id' => $freshOrg->id,
+                'name' => $freshOrg->name,
+                'billing_plan' => $freshOrg->getEffectivePlanId(),
+                'plan_name' => $effectivePlan['name'] ?? 'Free Plan',
+                'serp_quota' => $this->serpCreditService->getQuotaStatus($freshOrg),
+                'serp_quota_override' => $freshOrg->settings['serp_quota_override'] ?? null,
             ],
         ]);
+    }
+
+    /**
+     * Atomically update both organizations.billing_plan and any active Subscription row so
+     * Admin plan upgrades take effect immediately across all capability checks.
+     */
+    private function applyOrganizationPlanChange(
+        Organization $organization,
+        string $newPlan,
+        User $adminUser,
+        Request $request,
+        ?string $note = null
+    ): void {
+        $oldPlan = $organization->getEffectivePlanId();
+        $organization->billing_plan = $newPlan;
+        $organization->save();
+
+        // Keep any existing Subscription row synchronized so getEffectivePlan() never reads a stale tier
+        if ($organization->subscriptions()->exists()) {
+            Subscription::where('organization_id', $organization->id)
+                ->update([
+                    'plan_id' => $newPlan,
+                    'status' => 'active',
+                ]);
+        }
+
+        AuditLog::record(
+            $organization->id,
+            $adminUser->id,
+            'admin.plan_updated',
+            $organization,
+            ['plan' => $oldPlan],
+            [
+                'old_plan' => $oldPlan,
+                'new_plan' => $newPlan,
+                'updated_by' => $adminUser->email,
+                'note' => $note,
+            ],
+            $request
+        );
+    }
+
+    private function categorizeAction(string $action): string
+    {
+        if (str_starts_with($action, 'website.') || str_contains($action, 'integration') || str_contains($action, 'gsc') || str_contains($action, 'ga4')) {
+            return 'websites';
+        }
+        if (str_starts_with($action, 'crawler.') || str_starts_with($action, 'audit.')) {
+            return 'audits';
+        }
+        if (str_starts_with($action, 'speed.')) {
+            return 'speed';
+        }
+        if (str_starts_with($action, 'content_studio.') || str_contains($action, 'article') || str_contains($action, 'blog')) {
+            return 'content';
+        }
+        if (str_starts_with($action, 'admin.plan') || str_contains($action, 'billing') || str_contains($action, 'subscription')) {
+            return 'billing';
+        }
+        if (str_starts_with($action, 'user.')) {
+            return 'auth';
+        }
+        return 'other';
+    }
+
+    private function humanizeAction(string $action): string
+    {
+        $map = [
+            'user.registered' => 'Registered Account (Email)',
+            'user.registered_google' => 'Registered Account (Google)',
+            'user.logged_in' => 'Signed In (Email)',
+            'user.logged_in_google' => 'Signed In (Google)',
+            'user.profile_updated' => 'Updated Profile',
+            'organization.created' => 'Created Workspace',
+            'website.created' => 'Connected Website',
+            'website.updated' => 'Updated Website Settings',
+            'website.verified' => 'Verified Website Ownership',
+            'website.archived' => 'Archived Website',
+            'website.deleted' => 'Deleted Website',
+            'integration.connected' => 'Connected Integration',
+            'integration.disconnected' => 'Disconnected Integration',
+            'crawler.dispatched' => 'Started Site Technical Audit',
+            'speed.tested' => 'Ran Website Speed Test',
+            'content_studio.brief_created' => 'Created AI Content Brief',
+            'content_studio.article_drafted' => 'Generated AI Blog Draft',
+            'content_studio.article_published' => 'Published Blog Post Live',
+            'admin.plan_updated' => 'Admin Updated Plan Tier',
+        ];
+
+        return $map[$action] ?? ucwords(str_replace(['.', '_'], ' ', $action));
+    }
+
+    private function describeAuditLog(AuditLog $log, ?string $domain): string
+    {
+        $vals = is_array($log->new_values) ? $log->new_values : [];
+
+        if ($log->action === 'admin.plan_updated') {
+            $from = $vals['old_plan'] ?? 'previous';
+            $to = $vals['new_plan'] ?? 'updated';
+            $note = !empty($vals['note']) ? " • Note: {$vals['note']}" : '';
+            return "Plan changed: {$from} → {$to}{$note}";
+        }
+
+        if ($log->action === 'speed.tested') {
+            return sprintf(
+                '%s — Mobile %s/100 • Desktop %s/100 (%d tasks)',
+                $domain ?: ($vals['url'] ?? 'Website'),
+                $vals['mobile_score'] ?? 'N/A',
+                $vals['desktop_score'] ?? 'N/A',
+                $vals['issues_count'] ?? 0
+            );
+        }
+
+        if ($log->action === 'crawler.dispatched') {
+            $pages = $vals['max_pages'] ?? 50;
+            return ($domain ? "{$domain} — " : '') . "Technical crawl started (up to {$pages} pages)";
+        }
+
+        if (str_starts_with($log->action, 'content_studio.')) {
+            $title = $vals['title'] ?? $vals['topic'] ?? $vals['keyword'] ?? null;
+            return trim(($domain ? "{$domain}: " : '') . ($title ?: 'Content Studio action'));
+        }
+
+        if ($domain) {
+            return $domain;
+        }
+
+        if (!empty($vals['email'])) {
+            return (string) $vals['email'];
+        }
+
+        if (!empty($vals['name'])) {
+            return (string) $vals['name'];
+        }
+
+        return $log->organization?->name ?? 'Workspace activity';
     }
 
     /**

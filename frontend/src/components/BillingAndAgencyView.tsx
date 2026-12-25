@@ -541,9 +541,10 @@ export function BillingAndAgencyView({ selectedWebsite }: BillingAndAgencyViewPr
           </div>
 
           {/* Plans Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
             {plans.filter(p => p.id !== 'agency_internal').map((plan) => {
               const isCurrent = plan.id === currentPlanId;
+              const isFreePlan = plan.id === 'free' || plan.price_monthly === 0;
               const price = billingCycle === 'yearly' ? Math.round(plan.price_yearly / 12) : plan.price_monthly;
 
               return (
@@ -552,27 +553,41 @@ export function BillingAndAgencyView({ selectedWebsite }: BillingAndAgencyViewPr
                   className={`relative rounded-xl border p-6 flex flex-col justify-between transition-all ${
                     isCurrent
                       ? 'bg-zinc-900/90 border-emerald-500 shadow-xl shadow-emerald-500/5 ring-1 ring-emerald-500/30'
-                      : 'bg-zinc-950/70 border-zinc-800 hover:border-zinc-700'
+                      : plan.id === 'agency_pro'
+                        ? 'bg-zinc-950/90 border-emerald-500/40 hover:border-emerald-400'
+                        : 'bg-zinc-950/70 border-zinc-800 hover:border-zinc-700'
                   }`}
                 >
                   {isCurrent && (
-                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-black text-[11px] font-bold uppercase tracking-wider px-3 py-0.5 rounded-full shadow-lg">
+                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-zinc-950 text-[10px] font-bold uppercase tracking-wider px-3 py-0.5 rounded-full shadow-lg">
                       Current Plan
+                    </div>
+                  )}
+                  {!isCurrent && plan.id === 'agency_pro' && (
+                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-cyan-500 text-zinc-950 text-[10px] font-bold uppercase tracking-wider px-3 py-0.5 rounded-full shadow-lg">
+                      Most Popular
                     </div>
                   )}
 
                   <div>
-                    <h3 className="text-xl font-bold text-white">{plan.name}</h3>
-                    <p className="text-xs text-zinc-400 mt-1 min-h-[32px]">{plan.description}</p>
+                    <h3 className="text-lg font-bold text-zinc-100">{plan.name}</h3>
+                    <p className="text-xs text-zinc-400 mt-1 min-h-[36px]">{plan.description}</p>
 
-                    <div className="mt-4 mb-6">
+                    <div className="mt-4 mb-5">
                       <div className="flex items-baseline gap-1">
-                        <span className="text-3xl font-extrabold text-white font-mono">${price}</span>
-                        <span className="text-xs text-zinc-500">/ month</span>
+                        <span className="text-3xl font-extrabold text-zinc-100 font-mono">
+                          {isFreePlan ? '$0' : `$${price}`}
+                        </span>
+                        <span className="text-xs text-zinc-500">{isFreePlan ? 'forever' : '/ month'}</span>
                       </div>
-                      {billingCycle === 'yearly' && (
+                      {!isFreePlan && billingCycle === 'yearly' && (
                         <div className="text-[11px] text-emerald-400 mt-1">
                           Billed ${plan.price_yearly} annually
+                        </div>
+                      )}
+                      {isFreePlan && (
+                        <div className="text-[11px] text-zinc-500 mt-1">
+                          No credit card required
                         </div>
                       )}
                     </div>
@@ -587,7 +602,7 @@ export function BillingAndAgencyView({ selectedWebsite }: BillingAndAgencyViewPr
                     </div>
                   </div>
 
-                  <div className="mt-8">
+                  <div className="mt-7">
                     {isCurrent ? (
                       <button
                         disabled
@@ -595,11 +610,18 @@ export function BillingAndAgencyView({ selectedWebsite }: BillingAndAgencyViewPr
                       >
                         Active Plan
                       </button>
+                    ) : isFreePlan ? (
+                      <button
+                        disabled
+                        className="w-full py-2.5 px-4 bg-zinc-900 text-zinc-500 text-xs font-semibold rounded-lg cursor-not-allowed border border-zinc-800"
+                      >
+                        Free Entry Tier
+                      </button>
                     ) : (
                       <button
                         onClick={() => handleUpgradePlan(plan.id)}
                         disabled={isCheckoutLoading === plan.id}
-                        className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-black text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20"
+                        className="w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-extrabold rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20"
                       >
                         {isCheckoutLoading === plan.id ? (
                           <RefreshCw className="w-4 h-4 animate-spin" />

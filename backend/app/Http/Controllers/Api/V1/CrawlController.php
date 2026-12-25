@@ -68,6 +68,26 @@ class CrawlController extends Controller
             'render_js' => ['nullable', 'string', 'in:auto,always,never'],
         ]);
 
+        // Enforce monthly site audit count and max pages per plan
+        $plan = $org->getEffectivePlan();
+        $maxAuditsMonthly = (int) ($plan['max_audits_monthly'] ?? 1);
+        $auditsThisMonth = CrawlJob::where('organization_id', $org->id)
+            ->where('created_at', '>=', now()->startOfMonth())
+            ->whereNotIn('status', [CrawlJob::STATUS_CANCELLED, CrawlJob::STATUS_FAILED])
+            ->count();
+
+        if ($auditsThisMonth >= $maxAuditsMonthly) {
+            $nextPlan = ($plan['id'] ?? 'free') === 'free' ? 'starter' : 'agency_pro';
+            return $this->planUpgradeRequired(
+                'Unlimited Site Audits',
+                $nextPlan,
+                $org,
+                "You have used {$auditsThisMonth}/{$maxAuditsMonthly} monthly site audit(s) on your {$plan['name']}. Upgrade to run more technical audits and unlock full issue reports."
+            );
+        }
+
+        $planMaxPages = max(5, (int) ($plan['max_crawl_pages'] ?? 25));
+        $effectiveMaxPages = min((int) ($validated['max_pages'] ?? 50), $planMaxPages);
         $renderJs = $validated['render_js'] ?? 'auto';
 
         $crawlJob = CrawlJob::create([
@@ -75,7 +95,7 @@ class CrawlController extends Controller
             'website_id' => $website->id,
             'initiated_by' => $request->user()->id,
             'status' => CrawlJob::STATUS_QUEUED,
-            'max_pages' => $validated['max_pages'] ?? 50,
+            'max_pages' => $effectiveMaxPages,
             'max_depth' => $validated['max_depth'] ?? 3,
             'concurrency' => $validated['concurrency'] ?? 2,
             'config' => [
@@ -90,7 +110,7 @@ class CrawlController extends Controller
                     'message' => 'Crawl job queued',
                     'context' => [
                         'target' => $website->target_url,
-                        'max_pages' => $validated['max_pages'] ?? 50,
+                        'max_pages' => $effectiveMaxPages,
                         'render_js' => $renderJs,
                     ],
                 ],

@@ -105,6 +105,15 @@ class AuditController extends Controller
         /** @var Organization $org */
         $org = $request->attributes->get('organization');
 
+        if (!$org->hasCapability('audit_detail_report')) {
+            return $this->planUpgradeRequired(
+                'Detailed Site Audit Issue Report',
+                'starter',
+                $org,
+                'Your Free Plan includes the Site Audit Health Score overview. Upgrade to Starter Plan to unlock the full issue breakdown, affected URLs, and fix instructions.'
+            );
+        }
+
         $auditRun = AuditRun::where('organization_id', $org->id)->where('id', $auditId)->first();
 
         if (!$auditRun) {
@@ -154,6 +163,14 @@ class AuditController extends Controller
     {
         /** @var Organization $org */
         $org = $request->attributes->get('organization');
+
+        if (!$org->hasCapability('audit_detail_report')) {
+            return $this->planUpgradeRequired(
+                'Before/After Audit Comparison',
+                'starter',
+                $org
+            );
+        }
 
         $website = Website::where('organization_id', $org->id)->where('id', $websiteId)->first();
 
@@ -255,6 +272,14 @@ class AuditController extends Controller
     {
         /** @var Organization $org */
         $org = $request->attributes->get('organization');
+
+        if (!$org->hasCapability('exports_pdf_csv')) {
+            return $this->planUpgradeRequired(
+                'Audit Report CSV / JSON Export',
+                'starter',
+                $org
+            );
+        }
 
         $auditRun = AuditRun::with('website')->where('organization_id', $org->id)->where('id', $auditId)->first();
 

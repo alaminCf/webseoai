@@ -20,6 +20,7 @@ class PlatformSetting extends Model
     {
         return [
             'serp_quotas' => [
+                'free' => ['daily' => 3, 'monthly' => 10],
                 'starter' => ['daily' => 10, 'monthly' => 50],
                 'agency_pro' => ['daily' => 30, 'monthly' => 200],
                 'enterprise' => ['daily' => 150, 'monthly' => 1500],
@@ -32,7 +33,7 @@ class PlatformSetting extends Model
             ],
             'registration' => [
                 'allow_public_registration' => (bool) config('app.allow_public_registration', true),
-                'default_signup_plan' => (string) config('saas.default_signup_plan', 'agency_pro'),
+                'default_signup_plan' => (string) config('saas.default_signup_plan', 'free'),
             ],
         ];
     }

@@ -135,7 +135,7 @@ class GoogleAuthService
                 $baseSlug = Str::slug($orgName) ?: 'workspace';
                 $billingPlan = $existingUsersCount === 0
                     ? 'agency_internal'
-                    : (string) ($regSettings['default_signup_plan'] ?? config('saas.default_signup_plan', 'agency_pro'));
+                    : (string) ($regSettings['default_signup_plan'] ?? config('saas.default_signup_plan', 'free'));
 
                 $organization = Organization::create([
                     'name' => $orgName,
@@ -186,7 +186,7 @@ class GoogleAuthService
                     $organization = Organization::create([
                         'name' => $orgName,
                         'slug' => (Str::slug($orgName) ?: 'workspace') . '-' . strtolower(Str::random(6)),
-                        'billing_plan' => (string) config('saas.default_signup_plan', 'agency_pro'),
+                        'billing_plan' => (string) config('saas.default_signup_plan', 'free'),
                     ]);
 
                     OrganizationMember::create([
@@ -197,18 +197,13 @@ class GoogleAuthService
                 }
             }
 
-            $memberships = OrganizationMember::with('organization')
+            $memberships = OrganizationMember::with('organization.subscription')
                 ->where('user_id', $user->id)
                 ->get();
 
             $organizations = $memberships
                 ->filter(fn ($m) => $m->organization !== null)
-                ->map(fn ($m) => [
-                    'id' => $m->organization->id,
-                    'name' => $m->organization->name,
-                    'slug' => $m->organization->slug,
-                    'role' => $m->role,
-                ])
+                ->map(fn ($m) => $m->organization->toClientSummaryArray($m->role))
                 ->values()
                 ->toArray();
 

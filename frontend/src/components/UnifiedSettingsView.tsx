@@ -15,12 +15,18 @@ import { ActivityView } from './ActivityView';
 
 interface UnifiedSettingsViewProps {
   selectedWebsite: Website | null;
+  initialSubTab?: 'profile' | 'billing' | 'team' | 'audit_trail';
 }
 
 export function UnifiedSettingsView({
   selectedWebsite,
+  initialSubTab = 'profile',
 }: UnifiedSettingsViewProps) {
-  const [subTab, setSubTab] = useState<'profile' | 'billing' | 'team' | 'audit_trail'>('profile');
+  const [subTab, setSubTab] = useState<'profile' | 'billing' | 'team' | 'audit_trail'>(initialSubTab);
+
+  React.useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">

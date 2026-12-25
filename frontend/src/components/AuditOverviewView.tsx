@@ -28,6 +28,8 @@ import {
 import { Website, AuditRun, AuditIssue, CrawledPage } from '@/types';
 import { api, getApiBaseUrl } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
+import { UpgradeGateCard } from './UpgradeGateCard';
 import { CrawlProgressModal } from './CrawlProgressModal';
 import { AuditCompareModal } from './AuditCompareModal';
 import { AuditIssuesTable } from './AuditIssuesTable';
@@ -42,6 +44,9 @@ interface AuditOverviewViewProps {
 
 export function AuditOverviewView({ website, onRefreshWebsites, onNavigateToStrategist }: AuditOverviewViewProps) {
   const toast = useToast();
+  const { has, planName, isFree, limits, openBilling } = usePlanCapabilities();
+  const canViewDetailReport = has('audit_detail_report');
+  const canExport = has('exports_pdf_csv');
   const [activeTab, setActiveTab] = useState<'issues' | 'passed' | 'pages' | 'history'>('issues');
 
   // Modals
@@ -57,6 +62,12 @@ export function AuditOverviewView({ website, onRefreshWebsites, onNavigateToStra
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
   const loadRunDetails = useCallback(async (run: AuditRun) => {
+    if (!canViewDetailReport) {
+      setIssues([]);
+      setCrawledPages([]);
+      return;
+    }
+
     const [issuesRes, pagesRes] = await Promise.all([
       api.get<AuditIssue[]>(`/audits/${run.id}/issues?per_page=500`),
       run.crawl_job_id
@@ -75,7 +86,7 @@ export function AuditOverviewView({ website, onRefreshWebsites, onNavigateToStra
     } else {
       setCrawledPages([]);
     }
-  }, []);
+  }, [canViewDetailReport]);
 
   const loadAuditData = useCallback(async () => {
     if (!website) return;
@@ -112,6 +123,11 @@ export function AuditOverviewView({ website, onRefreshWebsites, onNavigateToStra
   }, [loadAuditData]);
 
   const handleExport = async (format: 'csv' | 'json' = 'csv') => {
+    if (!canExport) {
+      toast.info('Upgrade to Starter Plan to export full Site Audit reports (CSV / JSON / PDF).');
+      openBilling();
+      return;
+    }
     if (!latestAudit || !website) return;
     setIsExporting(true);
     try {
@@ -233,20 +249,46 @@ export function AuditOverviewView({ website, onRefreshWebsites, onNavigateToStra
           )}
 
           <button
-            onClick={() => setIsCrawlModalOpen(true)}
+            onClick={() => {
+              if (isFree && auditRuns.length >= limits.max_audits_monthly) {
+                toast.info('Your Free Plan includes 1 Site Audit summary. Upgrade to Starter Plan for 15 audits/month & full issue reports.');
+                openBilling();
+                return;
+              }
+              setIsCrawlModalOpen(true);
+            }}
             className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow transition"
           >
-            <Play className="w-3.5 h-3.5" />
-            <span>Launch Audit Crawl</span>
+            {isFree && auditRuns.length >= limits.max_audits_monthly ? (
+              <Lock className="w-3.5 h-3.5" />
+            ) : (
+              <Play className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isFree && auditRuns.length >= limits.max_audits_monthly
+                ? 'Audit Limit Reached (Upgrade)'
+                : 'Launch Audit Crawl'}
+            </span>
           </button>
 
           <button
-            onClick={() => setIsCompareModalOpen(true)}
-            disabled={auditRuns.length < 2}
+            onClick={() => {
+              if (!canViewDetailReport) {
+                toast.info('Upgrade to Starter Plan to compare Before/After Site Audit runs.');
+                openBilling();
+                return;
+              }
+              setIsCompareModalOpen(true);
+            }}
+            disabled={canViewDetailReport && auditRuns.length < 2}
             className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-800 rounded-xl transition"
-            title={auditRuns.length < 2 ? 'Requires at least 2 audit runs' : 'Compare Before/After'}
+            title={!canViewDetailReport ? 'Upgrade to Starter Plan' : auditRuns.length < 2 ? 'Requires at least 2 audit runs' : 'Compare Before/After'}
           >
-            <GitCompare className="w-3.5 h-3.5 text-cyan-400" />
+            {!canViewDetailReport ? (
+              <Lock className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <GitCompare className="w-3.5 h-3.5 text-cyan-400" />
+            )}
             <span>Compare Runs</span>
           </button>
 
@@ -645,122 +687,139 @@ export function AuditOverviewView({ website, onRefreshWebsites, onNavigateToStra
       </div>
 
       {/* Tab Panels */}
-      {activeTab === 'issues' && (
-        <AuditIssuesTable issues={issues} isLoading={isLoading} />
-      )}
+      {!canViewDetailReport && latestAudit ? (
+        <UpgradeGateCard
+          title="Unlock Full Detailed Site Audit Report"
+          description={`Your Free Plan shows your website's Health Score (${latestAudit.overall_score}/100) and ${latestAudit.critical_count + latestAudit.warning_count + latestAudit.info_count} detected issues summary. Upgrade to Starter Plan to inspect every affected URL, exact technical explanations, fix playbooks, crawled page explorer, and CSV/PDF exports.`}
+          requiredPlan="starter"
+          currentPlanName={planName}
+          highlights={[
+            `Inspect all ${latestAudit.critical_count} Critical & ${latestAudit.warning_count} Warning issues by URL`,
+            'Exact SEO fix playbooks & element-level evidence',
+            'Full Crawled Pages explorer (up to 250 pages/audit)',
+            'Before/After Audit Compare + CSV & PDF report exports',
+          ]}
+        />
+      ) : (
+        <>
+          {activeTab === 'issues' && (
+            <AuditIssuesTable issues={issues} isLoading={isLoading} />
+          )}
 
-      {activeTab === 'passed' && (
-        <div className="bg-zinc-950 border border-zinc-800/80 rounded-2xl p-5 shadow-sm">
-          {passedChecks.length === 0 ? (
-            <div className="p-8 text-center text-zinc-500 text-xs">
-              Run a fresh audit crawl to generate the full verified Passed Checks breakdown.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {passedChecks.map((check) => (
-                <div
-                  key={check.code}
-                  className="p-4 bg-emerald-950/15 border border-emerald-800/35 rounded-xl flex items-start gap-3"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-zinc-100">{check.label}</span>
-                      <span className="px-1.5 py-0.5 text-[9px] font-mono uppercase bg-zinc-900 text-zinc-400 border border-zinc-800 rounded">
-                        {check.category}
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{check.detail}</p>
-                  </div>
+          {activeTab === 'passed' && (
+            <div className="bg-zinc-950 border border-zinc-800/80 rounded-2xl p-5 shadow-sm">
+              {passedChecks.length === 0 ? (
+                <div className="p-8 text-center text-zinc-500 text-xs">
+                  Run a fresh audit crawl to generate the full verified Passed Checks breakdown.
                 </div>
-              ))}
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {passedChecks.map((check) => (
+                    <div
+                      key={check.code}
+                      className="p-4 bg-emerald-950/15 border border-emerald-800/35 rounded-xl flex items-start gap-3"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-zinc-100">{check.label}</span>
+                          <span className="px-1.5 py-0.5 text-[9px] font-mono uppercase bg-zinc-900 text-zinc-400 border border-zinc-800 rounded">
+                            {check.category}
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{check.detail}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      {activeTab === 'pages' && (
-        <CrawledPagesTable pages={crawledPages} isLoading={isLoading} />
-      )}
+          {activeTab === 'pages' && (
+            <CrawledPagesTable pages={crawledPages} isLoading={isLoading} />
+          )}
 
-      {activeTab === 'history' && (
-        <div className="bg-zinc-950 border border-zinc-800/80 rounded-2xl overflow-hidden shadow-sm">
-          {auditRuns.length === 0 ? (
-            <div className="p-8 text-center text-zinc-500 text-xs">
-              No historical audit runs recorded yet.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-zinc-800/80 bg-zinc-900/50 text-zinc-400 font-medium">
-                    <th className="py-3 px-4">Run ID</th>
-                    <th className="py-3 px-4">Audit Timestamp</th>
-                    <th className="py-3 px-4">Overall</th>
-                    <th className="py-3 px-4">Pillars (T/C/I/L)</th>
-                    <th className="py-3 px-4">Pages</th>
-                    <th className="py-3 px-4">Critical / Warn</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-800/60">
-                  {auditRuns.map((run) => (
-                    <tr
-                      key={run.id}
-                      className={`hover:bg-zinc-900/40 transition ${
-                        latestAudit?.id === run.id ? 'bg-emerald-950/10' : ''
-                      }`}
-                    >
-                      <td className="py-3.5 px-4 font-mono font-bold text-zinc-200">
-                        #{run.id}
-                      </td>
-                      <td className="py-3.5 px-4 text-zinc-400 font-mono">
-                        {new Date(run.created_at).toLocaleString()}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`font-mono font-bold px-2 py-0.5 rounded ${
-                            run.overall_score >= 80
-                              ? 'text-emerald-400 bg-emerald-950/40'
-                              : run.overall_score >= 50
-                              ? 'text-amber-400 bg-amber-950/40'
-                              : 'text-rose-400 bg-rose-950/40'
+          {activeTab === 'history' && (
+            <div className="bg-zinc-950 border border-zinc-800/80 rounded-2xl overflow-hidden shadow-sm">
+              {auditRuns.length === 0 ? (
+                <div className="p-8 text-center text-zinc-500 text-xs">
+                  No historical audit runs recorded yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-zinc-800/80 bg-zinc-900/50 text-zinc-400 font-medium">
+                        <th className="py-3 px-4">Run ID</th>
+                        <th className="py-3 px-4">Audit Timestamp</th>
+                        <th className="py-3 px-4">Overall</th>
+                        <th className="py-3 px-4">Pillars (T/C/I/L)</th>
+                        <th className="py-3 px-4">Pages</th>
+                        <th className="py-3 px-4">Critical / Warn</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/60">
+                      {auditRuns.map((run) => (
+                        <tr
+                          key={run.id}
+                          className={`hover:bg-zinc-900/40 transition ${
+                            latestAudit?.id === run.id ? 'bg-emerald-950/10' : ''
                           }`}
                         >
-                          {run.overall_score}/100
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-400">
-                        {run.technical_score} / {run.content_score} / {run.indexing_score ?? 100} / {run.links_score ?? run.link_score ?? 0}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-zinc-300">
-                        {run.total_pages_analyzed ?? run.summary_stats?.total_pages_crawled ?? 0}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono">
-                        <span className="text-rose-400 font-bold">{run.critical_count}</span>
-                        <span className="text-zinc-600 mx-1">/</span>
-                        <span className="text-amber-400">{run.warning_count}</span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <button
-                          onClick={async () => {
-                            setLatestAudit(run);
-                            await loadRunDetails(run);
-                            setActiveTab('issues');
-                            toast.info(`Switched to inspection of Audit Run #${run.id}`);
-                          }}
-                          className="px-2.5 py-1 text-[11px] font-semibold text-emerald-400 bg-emerald-950/40 border border-emerald-800/40 rounded-lg hover:bg-emerald-900/40 transition"
-                        >
-                          Inspect Run
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                          <td className="py-3.5 px-4 font-mono font-bold text-zinc-200">
+                            #{run.id}
+                          </td>
+                          <td className="py-3.5 px-4 text-zinc-400 font-mono">
+                            {new Date(run.created_at).toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`font-mono font-bold px-2 py-0.5 rounded ${
+                                run.overall_score >= 80
+                                  ? 'text-emerald-400 bg-emerald-950/40'
+                                  : run.overall_score >= 50
+                                  ? 'text-amber-400 bg-amber-950/40'
+                                  : 'text-rose-400 bg-rose-950/40'
+                              }`}
+                            >
+                              {run.overall_score}/100
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-400">
+                            {run.technical_score} / {run.content_score} / {run.indexing_score ?? 100} / {run.links_score ?? run.link_score ?? 0}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-zinc-300">
+                            {run.total_pages_analyzed ?? run.summary_stats?.total_pages_crawled ?? 0}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono">
+                            <span className="text-rose-400 font-bold">{run.critical_count}</span>
+                            <span className="text-zinc-600 mx-1">/</span>
+                            <span className="text-amber-400">{run.warning_count}</span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              onClick={async () => {
+                                setLatestAudit(run);
+                                await loadRunDetails(run);
+                                setActiveTab('issues');
+                                toast.info(`Switched to inspection of Audit Run #${run.id}`);
+                              }}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-emerald-400 bg-emerald-950/40 border border-emerald-800/40 rounded-lg hover:bg-emerald-900/40 transition"
+                            >
+                              Inspect Run
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
 
       {/* Modals */}

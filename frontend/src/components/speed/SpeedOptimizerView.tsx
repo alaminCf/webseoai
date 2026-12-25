@@ -13,12 +13,15 @@ import {
   History,
   CheckCircle2,
   Rocket,
+  Lock,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
 import { Website } from '@/types';
 import { SpeedOverviewData, SpeedTestRun } from './types';
 import { WebsiteLivePreviewCard } from '../WebsiteLivePreviewCard';
+import { UpgradeGateCard } from '../UpgradeGateCard';
 import { SpeedReportTab, SpeedIssuesTab } from './SpeedReportAndIssuesTabs';
 import { LiveAutoOptimizeTab } from './LiveAutoOptimizeTab';
 import {
@@ -45,6 +48,9 @@ const TABS = [
 
 export function SpeedOptimizerView({ website, onNavigateToActionPlan }: SpeedOptimizerViewProps) {
   const toast = useToast();
+  const { has, planName } = usePlanCapabilities();
+  const canOptimize = has('speed_optimize');
+  const canLiveAutoOptimize = has('speed_live_auto_optimize');
   const [activeTab, setActiveTab] = useState<string>('report');
   const [testUrl, setTestUrl] = useState<string>('');
   const [overview, setOverview] = useState<SpeedOverviewData | null>(null);
@@ -210,6 +216,9 @@ export function SpeedOptimizerView({ website, onNavigateToActionPlan }: SpeedOpt
           const Icon = t.icon;
           const active = activeTab === t.id;
           const issueBadge = t.id === 'issues' && activeRun?.issues_count ? activeRun.issues_count : null;
+          const isLocked =
+            (t.id === 'auto_optimize' && !canLiveAutoOptimize) ||
+            (['issues', 'kit', 'compressor', 'assets'].includes(t.id) && !canOptimize);
           return (
             <button
               key={t.id}
@@ -222,7 +231,10 @@ export function SpeedOptimizerView({ website, onNavigateToActionPlan }: SpeedOpt
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{t.label}</span>
-              {issueBadge !== null && (
+              {isLocked && (
+                <Lock className="w-3 h-3 text-amber-400" />
+              )}
+              {!isLocked && issueBadge !== null && (
                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/40">
                   {issueBadge}
                 </span>
@@ -243,31 +255,112 @@ export function SpeedOptimizerView({ website, onNavigateToActionPlan }: SpeedOpt
       )}
 
       {activeTab === 'auto_optimize' && (
-        <LiveAutoOptimizeTab
-          website={website}
-          activeRun={activeRun}
-          onAfterOptimize={loadData}
-          onRetestSpeed={() => {
-            setActiveTab('report');
-            handleRunSpeedTest({ preventDefault: () => {} } as React.FormEvent);
-          }}
-        />
+        canLiveAutoOptimize ? (
+          <LiveAutoOptimizeTab
+            website={website}
+            activeRun={activeRun}
+            onAfterOptimize={loadData}
+            onRetestSpeed={() => {
+              setActiveTab('report');
+              handleRunSpeedTest({ preventDefault: () => {} } as React.FormEvent);
+            }}
+          />
+        ) : (
+          <UpgradeGateCard
+            title="Unlock Live 1-Click Speed Auto-Optimize"
+            description="Your speed test shows exact bottlenecks. Upgrade to Agency Pro to push live Core Web Vitals optimizations directly to WordPress, Shopify, Cloudflare CDN, or via our 1-line Speed Boost runtime script with instant rollback."
+            requiredPlan="agency_pro"
+            currentPlanName={planName}
+            highlights={[
+              '1-Click WordPress, Shopify & Cloudflare CDN optimization',
+              'LCP hero preloading, lazy-loading & Brotli/HTTP3 rules',
+              'Before/After verification & 1-click rollback logs',
+              'Up to 15 active websites & 1-Click AI Blog Auto-Publish',
+            ]}
+          />
+        )
       )}
 
       {activeTab === 'issues' && (
-        <SpeedIssuesTab
-          website={website}
-          run={activeRun}
-          onUpdated={loadData}
-          onNavigateToActionPlan={onNavigateToActionPlan}
-        />
+        canOptimize ? (
+          <SpeedIssuesTab
+            website={website}
+            run={activeRun}
+            onUpdated={loadData}
+            onNavigateToActionPlan={onNavigateToActionPlan}
+          />
+        ) : (
+          <UpgradeGateCard
+            title="Upgrade to Optimize Your Website Speed"
+            description={`Your Free Plan includes unlimited Mobile + Desktop Speed Tests. Upgrade to Starter Plan to unlock all ${activeRun?.issues_count ?? 'detected'} speed issue playbooks, step-by-step code fixes, WebP image compression, and Action Plan exports.`}
+            requiredPlan="starter"
+            currentPlanName={planName}
+            highlights={[
+              'Detailed Speed Bottleneck & Fix Playbooks',
+              'Ready-to-paste Code & Plugin Optimization Kit',
+              'In-Browser WebP Image Compressor & Asset Audit',
+              'Full Technical Site Audit Issue Reports & CSV/PDF Export',
+            ]}
+          />
+        )
       )}
 
-      {activeTab === 'kit' && <OptimizationKitTab run={activeRun} />}
+      {activeTab === 'kit' && (
+        canOptimize ? (
+          <OptimizationKitTab run={activeRun} />
+        ) : (
+          <UpgradeGateCard
+            title="Unlock Ready-to-Deploy Speed Code & Plugin Kit"
+            description="Get stack-specific Nginx/Apache/Next.js caching headers, critical CSS snippets, defer scripts, and plugin checklists tailored to your exact website."
+            requiredPlan="starter"
+            currentPlanName={planName}
+            highlights={[
+              'Auto-generated stack-tailored speed code snippets',
+              'LCP preload & script deferral rules',
+              'Copy-paste caching & compression configs',
+              'Unlimited Speed Fix Playbooks & WebP Compressor',
+            ]}
+          />
+        )
+      )}
 
-      {activeTab === 'compressor' && <ImageCompressorTab />}
+      {activeTab === 'compressor' && (
+        canOptimize ? (
+          <ImageCompressorTab />
+        ) : (
+          <UpgradeGateCard
+            title="Unlock In-Browser WebP Image Compressor"
+            description="Convert heavy PNG/JPG hero banners and product images into crisp, ultra-light WebP assets to slash Largest Contentful Paint (LCP) instantly."
+            requiredPlan="starter"
+            currentPlanName={planName}
+            highlights={[
+              'Batch PNG/JPG to WebP compression right in your browser',
+              'Real-time KB & percentage savings preview',
+              'Zero quality loss tuning slider',
+              'Full Speed Fix Playbooks & Site Audit Detail Reports',
+            ]}
+          />
+        )
+      )}
 
-      {activeTab === 'assets' && <AssetsAuditTab run={activeRun} />}
+      {activeTab === 'assets' && (
+        canOptimize ? (
+          <AssetsAuditTab run={activeRun} />
+        ) : (
+          <UpgradeGateCard
+            title="Unlock Asset & 3rd-Party Script Waterfall Audit"
+            description="Inspect every heavy JavaScript bundle, render-blocking stylesheet, and slow third-party tracker dragging down your Mobile and Desktop speed scores."
+            requiredPlan="starter"
+            currentPlanName={planName}
+            highlights={[
+              'Per-asset transfer size & main-thread blocking breakdown',
+              '3rd-party tracker impact scoring',
+              'Speed Fix Playbooks & Code Kit included',
+              'CSV & printable PDF speed reports',
+            ]}
+          />
+        )
+      )}
 
       {activeTab === 'history' && (
         <SpeedHistoryTab

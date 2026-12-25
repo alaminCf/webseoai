@@ -24,12 +24,16 @@ import {
   Pause,
   Play,
   Activity,
+  Eye,
+  Clock,
+  History,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { AdminUserInspectorModal } from './AdminUserInspectorModal';
 
-type AdminTab = 'overview' | 'keys' | 'settings' | 'users' | 'workspaces';
+type AdminTab = 'overview' | 'users' | 'activity' | 'workspaces' | 'keys' | 'settings';
 
 export function AdminPanelView() {
   const { user: currentUser } = useAuth();
@@ -69,6 +73,14 @@ export function AdminPanelView() {
   // Users state
   const [users, setUsers] = useState<any[]>([]);
   const [userSearch, setUserSearch] = useState('');
+  const [userPlanFilter, setUserPlanFilter] = useState('all');
+  const [inspectingUserId, setInspectingUserId] = useState<number | null>(null);
+  const [updatingUserPlanId, setUpdatingUserPlanId] = useState<number | null>(null);
+
+  // Global Platform Activity History state
+  const [activityEvents, setActivityEvents] = useState<any[]>([]);
+  const [activityCategory, setActivityCategory] = useState<string>('all');
+  const [activitySearch, setActivitySearch] = useState('');
 
   // Workspaces & Websites state
   const [orgs, setOrgs] = useState<any[]>([]);
@@ -118,12 +130,29 @@ export function AdminPanelView() {
     }
   }, []);
 
-  const loadUsers = useCallback(async (search = '') => {
+  const loadUsers = useCallback(async (search = '', plan = 'all') => {
     setIsLoading(true);
     try {
-      const q = search ? `?search=${encodeURIComponent(search)}` : '';
-      const res = await api.get<any>(`/admin/users${q}`);
+      const params = new URLSearchParams();
+      if (search) params.set('search', search);
+      if (plan && plan !== 'all') params.set('plan', plan);
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      const res = await api.get<any>(`/admin/users${qs}`);
       if (res.success && res.data) setUsers(res.data.users || []);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadActivity = useCallback(async (category = 'all', search = '') => {
+    setIsLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (category && category !== 'all') params.set('category', category);
+      if (search.trim()) params.set('search', search.trim());
+      params.set('limit', '100');
+      const res = await api.get<any>(`/admin/activity?${params.toString()}`);
+      if (res.success && res.data) setActivityEvents(res.data.events || []);
     } finally {
       setIsLoading(false);
     }
@@ -148,9 +177,10 @@ export function AdminPanelView() {
     if (tab === 'overview') loadOverview();
     if (tab === 'keys') loadKeys();
     if (tab === 'settings') loadSettings();
-    if (tab === 'users') loadUsers(userSearch);
+    if (tab === 'users') loadUsers(userSearch, userPlanFilter);
+    if (tab === 'activity') loadActivity(activityCategory, activitySearch);
     if (tab === 'workspaces') loadWorkspaces(wsSearch);
-  }, [tab, loadOverview, loadKeys, loadSettings, loadUsers, loadWorkspaces]);
+  }, [tab, loadOverview, loadKeys, loadSettings, loadUsers, loadActivity, loadWorkspaces]);
 
   // --- Key Pool Actions ---
   const handleAddKey = async (e: React.FormEvent) => {
@@ -322,9 +352,24 @@ export function AdminPanelView() {
     const res = await api.patch<any>(`/admin/users/${userId}`, payload);
     if (res.success) {
       toast.success(res.data?.message || 'User updated.');
-      loadUsers(userSearch);
+      loadUsers(userSearch, userPlanFilter);
     } else {
       toast.error(res.error?.message || 'Could not update user.');
+    }
+  };
+
+  const handleQuickUserPlanChange = async (userId: number, newPlan: string) => {
+    setUpdatingUserPlanId(userId);
+    try {
+      const res = await api.patch<any>(`/admin/users/${userId}/plan`, { billing_plan: newPlan });
+      if (res.success) {
+        toast.success(res.data?.message || `Updated plan to ${newPlan}!`);
+        loadUsers(userSearch, userPlanFilter);
+      } else {
+        toast.error(res.error?.message || 'Could not change user plan.');
+      }
+    } finally {
+      setUpdatingUserPlanId(null);
     }
   };
 
@@ -333,7 +378,7 @@ export function AdminPanelView() {
     const res = await api.delete<any>(`/admin/users/${userId}`);
     if (res.success) {
       toast.info(res.data?.message || 'User deleted.');
-      loadUsers(userSearch);
+      loadUsers(userSearch, userPlanFilter);
     } else {
       toast.error(res.error?.message || 'Could not delete user.');
     }
@@ -399,7 +444,8 @@ export function AdminPanelView() {
             if (tab === 'overview') loadOverview();
             if (tab === 'keys') loadKeys();
             if (tab === 'settings') loadSettings();
-            if (tab === 'users') loadUsers(userSearch);
+            if (tab === 'users') loadUsers(userSearch, userPlanFilter);
+            if (tab === 'activity') loadActivity(activityCategory, activitySearch);
             if (tab === 'workspaces') loadWorkspaces(wsSearch);
           }}
           disabled={isLoading}
@@ -414,10 +460,11 @@ export function AdminPanelView() {
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 pb-3 text-xs">
         {[
           { id: 'overview', label: 'Overview & Telemetry', icon: Activity },
-          { id: 'keys', label: 'SERP Key Pool & Failover', icon: KeyRound },
-          { id: 'settings', label: 'Quotas, Cache & Signup', icon: Sliders },
-          { id: 'users', label: 'Users Management', icon: Users },
+          { id: 'users', label: 'Users & Plan Manager', icon: Users },
+          { id: 'activity', label: 'Live Activity & History', icon: History },
           { id: 'workspaces', label: 'Workspaces & Websites', icon: Building2 },
+          { id: 'keys', label: 'SERP & API Key Pool', icon: KeyRound },
+          { id: 'settings', label: 'Quotas, Cache & Signup', icon: Sliders },
         ].map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -504,15 +551,47 @@ export function AdminPanelView() {
             </div>
 
             <div className="p-5 bg-zinc-950 border border-zinc-800/80 rounded-2xl">
-              <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">Total Rank Checks (30d)</div>
+              <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">Platform Activity Totals</div>
               <div className="text-3xl font-extrabold font-mono text-zinc-100 mt-1">
-                {overview.kpis.serp_checks_month.toLocaleString()}
+                {((overview.kpis.total_audits ?? 0) + (overview.kpis.total_speed_tests ?? 0)).toLocaleString()}
               </div>
               <div className="text-[11px] text-zinc-400 mt-1">
-                {overview.kpis.cache_hits_month} instant free cache hits
+                {overview.kpis.total_audits ?? 0} audits • {overview.kpis.total_speed_tests ?? 0} speed tests • {overview.kpis.total_articles ?? 0} AI blogs
               </div>
             </div>
           </div>
+
+          {/* SaaS Plan Tier Breakdown */}
+          {overview.plan_breakdown && (
+            <div className="p-5 bg-zinc-950 border border-zinc-800/80 rounded-2xl">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-300">Workspaces by Subscription Tier</h3>
+                <button
+                  type="button"
+                  onClick={() => setTab('users')}
+                  className="text-[11px] font-semibold text-emerald-400 hover:underline"
+                >
+                  Manage User Plans →
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                {[
+                  { id: 'free', label: 'Free ($0)', tone: 'text-zinc-200 border-zinc-700' },
+                  { id: 'starter', label: 'Starter ($49)', tone: 'text-cyan-300 border-cyan-500/35' },
+                  { id: 'agency_pro', label: 'Agency Pro ($199)', tone: 'text-emerald-300 border-emerald-500/35' },
+                  { id: 'enterprise', label: 'Enterprise ($599)', tone: 'text-purple-300 border-purple-500/35' },
+                  { id: 'agency_internal', label: 'Internal', tone: 'text-amber-300 border-amber-500/35' },
+                ].map((tier) => (
+                  <div key={tier.id} className={`p-3 rounded-xl bg-zinc-900/60 border ${tier.tone}`}>
+                    <div className="text-[10px] uppercase tracking-wider opacity-80">{tier.label}</div>
+                    <div className="text-2xl font-extrabold font-mono mt-1">
+                      {overview.plan_breakdown?.[tier.id] ?? 0}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Recent Signups */}
@@ -925,7 +1004,7 @@ export function AdminPanelView() {
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {(['starter', 'agency_pro', 'enterprise', 'agency_internal'] as const).map((planKey) => (
+              {(['free', 'starter', 'agency_pro', 'enterprise', 'agency_internal'] as const).map((planKey) => (
                 <div key={planKey} className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
                   <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
                     {planKey.replace('_', ' ')}
@@ -1087,7 +1166,7 @@ export function AdminPanelView() {
               <div className="p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800">
                 <label className="block text-[11px] text-zinc-400 mb-1">Default Plan for New Users</label>
                 <select
-                  value={settings.registration?.default_signup_plan ?? 'agency_pro'}
+                  value={settings.registration?.default_signup_plan ?? 'free'}
                   onChange={(e) =>
                     setSettings({
                       ...settings,
@@ -1096,9 +1175,10 @@ export function AdminPanelView() {
                   }
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100"
                 >
-                  <option value="starter">Starter Plan (3 websites • 50 SERP credits/mo)</option>
-                  <option value="agency_pro">Agency Pro (15 websites • 200 SERP credits/mo)</option>
-                  <option value="enterprise">Enterprise (100 websites • 1,500 SERP credits/mo)</option>
+                  <option value="free">Free Plan ($0 • Speed Test + 1 Audit Summary • Recommended)</option>
+                  <option value="starter">Starter Plan ($49 • 3 websites • Full Audit &amp; Speed Fixes)</option>
+                  <option value="agency_pro">Agency Pro ($199 • 15 websites • Auto-Optimize &amp; Auto-Publish)</option>
+                  <option value="enterprise">Enterprise ($599 • 100 websites • Full Capacity)</option>
                 </select>
               </div>
             </div>
@@ -1117,22 +1197,39 @@ export function AdminPanelView() {
         </form>
       )}
 
-      {/* TAB 4: USERS MANAGEMENT */}
+      {/* TAB 4: USERS & 1-CLICK PLAN MANAGER */}
       {tab === 'users' && (
         <div className="space-y-4">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-              <input
-                type="text"
-                value={userSearch}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => {
+                    setUserSearch(e.target.value);
+                    loadUsers(e.target.value, userPlanFilter);
+                  }}
+                  placeholder="Search users by name or email..."
+                  className="w-full pl-9 pr-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <select
+                value={userPlanFilter}
                 onChange={(e) => {
-                  setUserSearch(e.target.value);
-                  loadUsers(e.target.value);
+                  setUserPlanFilter(e.target.value);
+                  loadUsers(userSearch, e.target.value);
                 }}
-                placeholder="Search users by name or email..."
-                className="w-full pl-9 pr-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
-              />
+                className="px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-200 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="all">All Plans</option>
+                <option value="free">Free Plan</option>
+                <option value="starter">Starter Plan</option>
+                <option value="agency_pro">Agency Pro</option>
+                <option value="enterprise">Enterprise</option>
+                <option value="agency_internal">Internal</option>
+              </select>
             </div>
             <span className="text-xs text-zinc-400 font-mono">{users.length} users</span>
           </div>
@@ -1142,9 +1239,9 @@ export function AdminPanelView() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
                   <tr>
-                    <th className="px-4 py-3">User</th>
-                    <th className="px-4 py-3">Auth</th>
-                    <th className="px-4 py-3">Workspaces / Sites</th>
+                    <th className="px-4 py-3">User &amp; Auth</th>
+                    <th className="px-4 py-3">Plan Tier (1-Click Upgrade)</th>
+                    <th className="px-4 py-3">Connected Sites &amp; Activity</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Admin Actions</th>
                   </tr>
@@ -1169,8 +1266,8 @@ export function AdminPanelView() {
                               </div>
                             )}
                             <div>
-                              <div className="font-semibold text-zinc-100 flex items-center gap-1.5">
-                                {u.name}
+                              <div className="font-semibold text-zinc-100 flex items-center gap-1.5 flex-wrap">
+                                <span>{u.name}</span>
                                 {u.is_super_admin && (
                                   <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
                                     SUPER ADMIN
@@ -1180,17 +1277,45 @@ export function AdminPanelView() {
                                   <span className="text-[10px] text-emerald-400 font-normal">(You)</span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-zinc-400">{u.email}</div>
+                              <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                                <span>{u.email}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[9px] text-zinc-400">
+                                  {u.google_connected ? 'Google' : 'Email'}
+                                </span>
+                              </div>
                             </div>
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[10px] text-zinc-300">
-                            {u.google_connected ? 'Google' : 'Email'}
-                          </span>
+                          <select
+                            value={u.primary_plan || 'free'}
+                            disabled={updatingUserPlanId === u.id || !u.primary_org_id}
+                            onChange={(e) => handleQuickUserPlanChange(u.id, e.target.value)}
+                            className="bg-zinc-900 border border-zinc-700 hover:border-emerald-500/60 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-zinc-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50"
+                          >
+                            <option value="free">Free ($0)</option>
+                            <option value="starter">Starter ($49)</option>
+                            <option value="agency_pro">Agency Pro ($199)</option>
+                            <option value="enterprise">Enterprise ($599)</option>
+                            <option value="agency_internal">Internal (∞)</option>
+                          </select>
                         </td>
-                        <td className="px-4 py-3 text-zinc-300 font-mono">
-                          {u.workspaces_count} orgs • {u.websites_count} sites
+                        <td className="px-4 py-3">
+                          <div className="text-[11px] font-mono text-zinc-200">
+                            {u.websites_count} sites • {u.audits_count ?? 0} audits • {u.speed_tests_count ?? 0} speed • {u.articles_count ?? 0} blogs
+                          </div>
+                          {Array.isArray(u.website_domains) && u.website_domains.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {u.website_domains.map((dom: string) => (
+                                <span
+                                  key={dom}
+                                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-cyan-300"
+                                >
+                                  {dom}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <span
@@ -1204,42 +1329,53 @@ export function AdminPanelView() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {!isSelf && (
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateUser(u.id, { is_super_admin: !u.explicit_super_admin })}
-                                className="px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-amber-300"
-                                title="Toggle Super Admin"
-                              >
-                                {u.explicit_super_admin ? 'Revoke Admin' : 'Make Admin'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateUser(u.id, {
-                                    status: u.status === 'suspended' ? 'active' : 'suspended',
-                                  })
-                                }
-                                className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 ${
-                                  u.status === 'suspended'
-                                    ? 'bg-emerald-950/40 border-emerald-700/40 text-emerald-300'
-                                    : 'bg-zinc-900 border-zinc-800 text-rose-300 hover:bg-rose-950/40'
-                                }`}
-                              >
-                                <Ban className="w-3 h-3" />
-                                {u.status === 'suspended' ? 'Activate' : 'Suspend'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteUser(u.id, u.email)}
-                                className="p-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950/50 border border-zinc-800 text-zinc-400 hover:text-rose-400"
-                                title="Delete User"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
+                          <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setInspectingUserId(u.id)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300 inline-flex items-center gap-1"
+                              title="Inspect user sites, audits, speed tests, blogs & full history"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Inspect 360°
+                            </button>
+                            {!isSelf && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateUser(u.id, { is_super_admin: !u.explicit_super_admin })}
+                                  className="px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-amber-300"
+                                  title="Toggle Super Admin"
+                                >
+                                  {u.explicit_super_admin ? 'Revoke Admin' : 'Make Admin'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateUser(u.id, {
+                                      status: u.status === 'suspended' ? 'active' : 'suspended',
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 ${
+                                    u.status === 'suspended'
+                                      ? 'bg-emerald-950/40 border-emerald-700/40 text-emerald-300'
+                                      : 'bg-zinc-900 border-zinc-800 text-rose-300 hover:bg-rose-950/40'
+                                  }`}
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  {u.status === 'suspended' ? 'Activate' : 'Suspend'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUser(u.id, u.email)}
+                                  className="p-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950/50 border border-zinc-800 text-zinc-400 hover:text-rose-400"
+                                  title="Delete User"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1247,6 +1383,126 @@ export function AdminPanelView() {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4B: GLOBAL LIVE ACTIVITY & SITE HISTORY LOG */}
+      {tab === 'activity' && (
+        <div className="space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {[
+                { id: 'all', label: 'All Activity' },
+                { id: 'websites', label: 'Websites & Integrations' },
+                { id: 'speed', label: 'Speed Tests' },
+                { id: 'audits', label: 'Site Audits' },
+                { id: 'content', label: 'AI Blogs' },
+                { id: 'billing', label: 'Plans & Upgrades' },
+                { id: 'auth', label: 'Logins & Signups' },
+              ].map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setActivityCategory(cat.id);
+                    loadActivity(cat.id, activitySearch);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl font-semibold border transition ${
+                    activityCategory === cat.id
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative min-w-[240px]">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={activitySearch}
+                onChange={(e) => {
+                  setActivitySearch(e.target.value);
+                  loadActivity(activityCategory, e.target.value);
+                }}
+                placeholder="Filter by user, email, or domain..."
+                className="w-full pl-9 pr-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div className="bg-zinc-950 border border-zinc-800/80 rounded-2xl overflow-hidden">
+            {activityEvents.length === 0 ? (
+              <div className="p-12 text-center text-xs text-zinc-500">
+                No platform activity matches the selected filters.
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-800/70">
+                {activityEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="px-4 py-3.5 hover:bg-zinc-900/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border shrink-0 mt-0.5 ${
+                          ev.category === 'speed'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : ev.category === 'audits'
+                              ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                              : ev.category === 'websites'
+                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                : ev.category === 'content'
+                                  ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                                  : ev.category === 'billing'
+                                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                    : 'bg-zinc-800 text-zinc-300 border-zinc-700'
+                        }`}
+                      >
+                        {ev.category}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-zinc-100 flex items-center gap-2 flex-wrap">
+                          <span>{ev.label}</span>
+                          {ev.domain && (
+                            <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-cyan-300">
+                              {ev.domain}
+                            </span>
+                          )}
+                          {ev.organization?.plan && (
+                            <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 font-mono text-[9px] uppercase text-zinc-400">
+                              {ev.organization.plan}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5 break-words">{ev.detail}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between lg:justify-end gap-4 shrink-0">
+                      {ev.user && (
+                        <button
+                          type="button"
+                          onClick={() => setInspectingUserId(ev.user.id)}
+                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-200 transition"
+                          title="Open User 360° Inspector"
+                        >
+                          <span className="font-semibold">{ev.user.name}</span>
+                          <span className="text-zinc-500 hidden sm:inline">({ev.user.email})</span>
+                        </button>
+                      )}
+                      <span className="text-[11px] font-mono text-zinc-500 inline-flex items-center gap-1 whitespace-nowrap">
+                        <Clock className="w-3 h-3" />
+                        {ev.created_at ? new Date(ev.created_at).toLocaleString() : '—'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1320,6 +1576,7 @@ export function AdminPanelView() {
                             onChange={(e) => handleUpdateOrg(o.id, { billing_plan: e.target.value })}
                             className="bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-200 font-mono"
                           >
+                            <option value="free">free</option>
                             <option value="starter">starter</option>
                             <option value="agency_pro">agency_pro</option>
                             <option value="enterprise">enterprise</option>
@@ -1467,6 +1724,16 @@ export function AdminPanelView() {
           )}
         </div>
       )}
+
+      {/* Full 360° User Sites, Activity History & Plan Upgrade Inspector Modal */}
+      <AdminUserInspectorModal
+        userId={inspectingUserId}
+        onClose={() => setInspectingUserId(null)}
+        onPlanChanged={() => {
+          loadUsers(userSearch, userPlanFilter);
+          loadOverview();
+        }}
+      />
     </div>
   );
 }

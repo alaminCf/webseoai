@@ -75,7 +75,7 @@ class AuthController extends Controller
             $orgSlug = $baseSlug . '-' . strtolower(Str::random(6));
             $billingPlan = $existingUsersCount === 0
                 ? 'agency_internal'
-                : (string) ($regSettings['default_signup_plan'] ?? config('saas.default_signup_plan', 'agency_pro'));
+                : (string) ($regSettings['default_signup_plan'] ?? config('saas.default_signup_plan', 'free'));
 
             $organization = Organization::create([
                 'name' => $orgName,
@@ -101,12 +101,7 @@ class AuthController extends Controller
 
             $token = $user->createToken('auth-token')->plainTextToken;
 
-            $orgPayload = [
-                'id' => $organization->id,
-                'name' => $organization->name,
-                'slug' => $organization->slug,
-                'role' => OrganizationMember::ROLE_OWNER,
-            ];
+            $orgPayload = $organization->toClientSummaryArray(OrganizationMember::ROLE_OWNER);
 
             return $this->success([
                 'user' => $user->toProfileArray(),
@@ -154,16 +149,14 @@ class AuthController extends Controller
         // Generate Sanctum Personal Access Token
         $token = $user->createToken('auth-token')->plainTextToken;
 
-        $memberships = OrganizationMember::with('organization')
+        $memberships = OrganizationMember::with('organization.subscription')
             ->where('user_id', $user->id)
             ->get();
 
-        $organizations = $memberships->map(fn($m) => [
-            'id' => $m->organization->id,
-            'name' => $m->organization->name,
-            'slug' => $m->organization->slug,
-            'role' => $m->role,
-        ]);
+        $organizations = $memberships
+            ->filter(fn($m) => $m->organization !== null)
+            ->map(fn($m) => $m->organization->toClientSummaryArray($m->role))
+            ->values();
 
         $defaultOrg = $organizations->first();
 
@@ -289,18 +282,13 @@ class AuthController extends Controller
             );
         }
 
-        $memberships = OrganizationMember::with('organization')
+        $memberships = OrganizationMember::with('organization.subscription')
             ->where('user_id', $user->id)
             ->get();
 
         $organizations = $memberships
             ->filter(fn ($m) => $m->organization !== null)
-            ->map(fn ($m) => [
-                'id' => $m->organization->id,
-                'name' => $m->organization->name,
-                'slug' => $m->organization->slug,
-                'role' => $m->role,
-            ])
+            ->map(fn ($m) => $m->organization->toClientSummaryArray($m->role))
             ->values();
 
         return $this->success([

@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { BlogPublishingChannel, ContentArticle, Website } from '@/types';
 import { api } from '@/lib/api';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
+import { UpgradeGateCard } from '../UpgradeGateCard';
 
 interface PublishBlogModalProps {
   website: Website;
@@ -42,6 +44,8 @@ export function PublishBlogModal({
   onChannelsUpdated,
   onPublish,
 }: PublishBlogModalProps) {
+  const { has, planName, openBilling } = usePlanCapabilities();
+  const canAutoPublish = has('cms_auto_publish');
   const connectedChannels = channels.filter((c) => c.connected);
   const [selectedChannel, setSelectedChannel] = useState<'wordpress_rest' | 'shopify_blog' | 'custom_webhook'>(
     connectedChannels[0]?.id || 'custom_webhook'
@@ -146,6 +150,25 @@ export function PublishBlogModal({
         </div>
 
         <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+          {!canAutoPublish ? (
+            <UpgradeGateCard
+              title="Upgrade to Agency Pro for 1-Click Live Blog Publishing"
+              description="Your current plan lets you generate, edit, design banners, and preview AI blog posts. Upgrade to Agency Pro to publish directly to WordPress, Shopify, or your Website Admin Panel in 1 click with automatic banner upload & schema."
+              requiredPlan="agency_pro"
+              currentPlanName={planName}
+              highlights={[
+                '1-Click direct publish to WordPress, Shopify & Custom Admin Panels',
+                'Automatic 1200×630 branded banner upload & JSON-LD schema',
+                '100 AI SEO articles / month + Live Speed Auto-Optimize',
+                'White-label reports & client sign-off portals',
+              ]}
+              onUpgrade={() => {
+                onClose();
+                openBilling();
+              }}
+            />
+          ) : (
+          <>
           {/* Article Summary + SEO Bundle Included */}
           <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-3.5 flex items-center gap-3.5">
             {article.banner_image_data ? (
@@ -443,6 +466,8 @@ export function PublishBlogModal({
               )}
             </div>
           )}
+          </>
+          )}
         </div>
 
         {/* Footer Actions */}
@@ -454,15 +479,17 @@ export function PublishBlogModal({
           >
             Close
           </button>
-          <button
-            type="button"
-            disabled={!permissionGranted || !selectedObj?.connected || isPublishing}
-            onClick={handleConfirm}
-            className="px-5 py-2 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
-          >
-            {isPublishing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Rocket className="w-3.5 h-3.5" />}
-            {isPublishing ? 'Publishing to Website...' : publishStatus === 'publish' ? 'Confirm & Publish Live' : 'Push to CMS Drafts'}
-          </button>
+          {canAutoPublish && (
+            <button
+              type="button"
+              disabled={!permissionGranted || !selectedObj?.connected || isPublishing}
+              onClick={handleConfirm}
+              className="px-5 py-2 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+            >
+              {isPublishing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Rocket className="w-3.5 h-3.5" />}
+              {isPublishing ? 'Publishing to Website...' : publishStatus === 'publish' ? 'Confirm & Publish Live' : 'Push to CMS Drafts'}
+            </button>
+          )}
         </div>
       </div>
     </div>

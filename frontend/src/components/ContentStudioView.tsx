@@ -48,6 +48,8 @@ import {
 } from '@/types';
 import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
+import { usePlanCapabilities } from '@/lib/planCapabilities';
+import { UpgradeGateCard } from './UpgradeGateCard';
 import { BlogBannerDesigner } from './content-studio/BlogBannerDesigner';
 import { BlogLivePreview } from './content-studio/BlogLivePreview';
 import { PublishBlogModal } from './content-studio/PublishBlogModal';
@@ -76,6 +78,8 @@ const STATUS_BADGES: Record<string, string> = {
 
 export function ContentStudioView({ website }: ContentStudioViewProps) {
   const toast = useToast();
+  const { has, planName } = usePlanCapabilities();
+  const canUseContentStudio = has('ai_content_studio');
   const logoUploadRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<'pipeline' | 'workbench' | 'briefs' | 'calendar' | 'tools' | 'usage'>('pipeline');
@@ -210,6 +214,25 @@ export function ContentStudioView({ website }: ContentStudioViewProps) {
         <FileText className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
         <p className="text-sm font-semibold text-zinc-300">No Website Selected</p>
         <p className="text-xs text-zinc-500 mt-1">Select a website from the top bar to open Content Studio.</p>
+      </div>
+    );
+  }
+
+  if (!canUseContentStudio) {
+    return (
+      <div className="space-y-6">
+        <UpgradeGateCard
+          title="Unlock AI Content Studio & Bespoke Blog Banner Designer"
+          description="Generate natural 500–700 word SEO blog posts grounded in your website's keyword gaps, design custom 1200×630 topic banners stamped with your original website logo, preview live, and auto-publish."
+          requiredPlan="starter"
+          currentPlanName={planName}
+          highlights={[
+            '10 AI SEO blog articles/month on Starter (100/mo on Agency Pro)',
+            'Gemini AI custom topic banner designer with original website logo',
+            'BlogPosting + FAQPage JSON-LD schema & internal links',
+            'Live website blog page preview + 1-Click publish (Agency Pro)',
+          ]}
+        />
       </div>
     );
   }

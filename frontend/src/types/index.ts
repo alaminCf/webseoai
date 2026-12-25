@@ -21,11 +21,37 @@ export interface User {
   created_at?: string | null;
 }
 
+export interface PlanCapabilities {
+  speed_test: boolean;
+  speed_optimize: boolean;
+  speed_live_auto_optimize: boolean;
+  audit_summary: boolean;
+  audit_detail_report: boolean;
+  ai_content_studio: boolean;
+  cms_auto_publish: boolean;
+  competitor_intel: boolean;
+  autopilot: boolean;
+  white_label_reports: boolean;
+  exports_pdf_csv: boolean;
+}
+
+export interface PlanLimits {
+  max_websites: number;
+  max_crawl_pages: number;
+  max_audits_monthly: number;
+  max_articles_monthly: number;
+  max_team_seats: number;
+}
+
 export interface Organization {
   id: number;
   name: string;
   slug: string;
   billing_plan: string;
+  effective_plan_id?: string;
+  effective_plan_name?: string;
+  capabilities?: PlanCapabilities;
+  limits?: PlanLimits;
   role?: Role;
   websites_count?: number;
   members_count?: number;

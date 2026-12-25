@@ -58,8 +58,20 @@ export default function DashboardPage() {
   const [isLoadingWebsites, setIsLoadingWebsites] = useState<boolean>(false);
   const [showArchived, setShowArchived] = useState<boolean>(false);
   const [pendingRankKeyword, setPendingRankKeyword] = useState<string | null>(null);
+  const [settingsInitialSubTab, setSettingsInitialSubTab] = useState<'profile' | 'billing' | 'team' | 'audit_trail'>('profile');
   const [authScreenMode, setAuthScreenMode] = useState<'login' | 'register' | null>(null);
   const [hasSavedSession, setHasSavedSession] = useState<boolean>(false);
+
+  // Global event listener so any "Upgrade Plan" gate button jumps straight to Settings -> Billing
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handler = () => {
+      setSettingsInitialSubTab('billing');
+      setActiveTab('settings');
+    };
+    window.addEventListener('webseoai:open-billing', handler);
+    return () => window.removeEventListener('webseoai:open-billing', handler);
+  }, []);
 
   // Detect saved auth token or direct auth query params on client mount (keeps SSR/static HTML 100% SEO-indexable!)
   useEffect(() => {
@@ -452,6 +464,7 @@ export default function DashboardPage() {
           {activeTab === 'settings' && (
             <UnifiedSettingsView
               selectedWebsite={selectedWebsite}
+              initialSubTab={settingsInitialSubTab}
             />
           )}
 

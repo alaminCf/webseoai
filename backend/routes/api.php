@@ -124,9 +124,11 @@ Route::prefix('v1')->group(function () {
             Route::put('/settings', [AdminController::class, 'updateSettings']);
             Route::post('/cache/flush', [AdminController::class, 'flushCache']);
 
-            // Users, Workspaces & Websites Management
+            // Users, Workspaces, Websites & 360° Activity Management
             Route::get('/users', [AdminController::class, 'listUsers']);
             Route::patch('/users/{user}', [AdminController::class, 'updateUser']);
+            Route::patch('/users/{user}/plan', [AdminController::class, 'updateUserPlan']);
+            Route::get('/users/{user}/activity', [AdminController::class, 'userActivity']);
             Route::delete('/users/{user}', [AdminController::class, 'deleteUser']);
 
             Route::get('/organizations', [AdminController::class, 'listOrganizations']);
@@ -134,6 +136,7 @@ Route::prefix('v1')->group(function () {
             Route::delete('/organizations/{organization}', [AdminController::class, 'deleteOrganization']);
 
             Route::get('/websites', [AdminController::class, 'listWebsites']);
+            Route::get('/activity', [AdminController::class, 'globalActivity']);
         });
 
         // Organization-Scoped Domain Endpoints
