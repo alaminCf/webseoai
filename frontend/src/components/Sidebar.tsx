@@ -28,7 +28,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { usePlanCapabilities } from '@/lib/planCapabilities';
-import { ThemeToggle } from './ThemeToggle';
 
 interface SidebarProps {
   activeTab: string;
@@ -220,23 +219,9 @@ export function Sidebar({
           })}
         </nav>
 
-        {/* Theme Switcher & ChatGPT-Style User + Plan Footer */}
-        <div className="p-3.5 border-t border-zinc-800/80 space-y-2.5">
+        {/* ChatGPT-Style Minimal User + Plan Footer */}
+        <div className="p-3.5 border-t border-zinc-800/80">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex-1">
-              <ThemeToggle variant="segmented" />
-            </div>
-            <button
-              type="button"
-              onClick={logout}
-              title="Sign out"
-              className="p-2 text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 border border-zinc-800/80 rounded-xl transition shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 px-1 py-1">
             <button
               type="button"
               onClick={() => {
@@ -269,12 +254,22 @@ export function Sidebar({
               </div>
             </button>
 
-            <a
-              href={`/upgrade?plan=${isFree ? 'starter' : isStarter ? 'agency_pro' : 'enterprise'}`}
-              className="shrink-0 px-3.5 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-100 transition shadow-sm"
-            >
-              {planId === 'enterprise' || planId === 'agency_internal' ? 'Plans' : 'Upgrade'}
-            </a>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <a
+                href={`/upgrade?plan=${isFree ? 'starter' : isStarter ? 'agency_pro' : 'enterprise'}`}
+                className="px-3.5 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-100 transition shadow-sm"
+              >
+                {planId === 'enterprise' || planId === 'agency_internal' ? 'Plans' : 'Upgrade'}
+              </a>
+              <button
+                type="button"
+                onClick={logout}
+                title="Sign out"
+                className="p-1.5 text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 rounded-full transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
