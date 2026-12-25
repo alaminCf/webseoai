@@ -9,9 +9,11 @@ Reads credentials exclusively from environment variables:
 """
 
 import base64
+import json
 import os
 import ssl
 import sys
+import time
 import urllib.parse
 import urllib.request
 import uuid
@@ -36,14 +38,28 @@ class DirectAdminClient:
         self.ssl_ctx.verify_mode = ssl.CERT_NONE
 
     def _check_response(self, label: str, status: int, body: str, allow_missing: bool = False) -> None:
-        parsed = urllib.parse.parse_qs(body)
-        err_val = parsed.get("error", ["0"])[0]
+        stripped = body.strip()
+        # Reject HTML login/rate-limit/error pages masquerading as HTTP 200
+        if stripped.lower().startswith("<!doctype") or stripped.lower().startswith("<html"):
+            raise RuntimeError(
+                f"DirectAdmin {label} returned HTML instead of API response (HTTP {status}): {stripped[:300]}"
+            )
+        parsed = urllib.parse.parse_qs(stripped)
+        if "error" not in parsed:
+            raise RuntimeError(
+                f"DirectAdmin {label} returned unexpected response without error flag (HTTP {status}): {stripped[:300]}"
+            )
+        err_val = parsed["error"][0]
         if status >= 400 or (err_val != "0" and not allow_missing):
-            detail = parsed.get("details", parsed.get("text", [body[:300]]))[0]
+            detail = parsed.get("details", parsed.get("text", [stripped[:300]]))[0]
             raise RuntimeError(f"DirectAdmin {label} failed (HTTP {status}, error={err_val}): {detail}")
         print(f"OK [{label}] HTTP {status} error={err_val}")
 
+    def _pace(self) -> None:
+        time.sleep(0.4)
+
     def post(self, endpoint: str, data: dict, label: str, allow_missing: bool = False) -> str:
+        self._pace()
         encoded = urllib.parse.urlencode(data).encode("utf-8")
         req = urllib.request.Request(
             f"{self.host}/{endpoint}",
@@ -59,6 +75,7 @@ class DirectAdminClient:
             return body
 
     def upload(self, remote_dir: str, filename: str, file_path: str, label: str) -> str:
+        self._pace()
         with open(file_path, "rb") as fh:
             content_bytes = fh.read()
         boundary = "----WebSeoAiDeploy" + uuid.uuid4().hex
@@ -137,6 +154,19 @@ def verify_live_urls(domain: str) -> None:
             print(f"LIVE CHECK OK [{resp.status}] {url} ({size} bytes)")
             if resp.status != 200 or size == 0:
                 raise RuntimeError(f"Live verification failed for {url}: HTTP {resp.status} ({size} bytes)")
+
+    expected_commit = os.environ.get("EXPECTED_COMMIT", "").strip()
+    if expected_commit:
+        meta_url = f"https://{domain}/deploy-meta.json?t={int(time.time())}"
+        req = urllib.request.Request(meta_url, headers={"User-Agent": "WebSeoAi-CI-Verifier/1.0", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            meta = json.loads(resp.read().decode("utf-8", errors="replace"))
+            live_commit = str(meta.get("commit", "")).strip()
+            print(f"LIVE DEPLOY META OK: commit={live_commit} (expected={expected_commit})")
+            if live_commit != expected_commit:
+                raise RuntimeError(
+                    f"Live site is still serving stale commit {live_commit} instead of {expected_commit}!"
+                )
 
 
 def main() -> int:

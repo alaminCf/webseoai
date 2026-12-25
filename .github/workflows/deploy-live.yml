@@ -55,6 +55,9 @@ jobs:
 
       - name: Package frontend & backend archives
         run: |
+          # Stamp deployed commit hash so verifier confirms live files actually updated
+          printf '{"commit":"%s","built_at":"%s"}\n' "${{ github.sha }}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > frontend/out/deploy-meta.json
+
           # Frontend static export (never overwrite server .htaccess or api-bridge.php)
           tar -czf /tmp/public_deploy.tar.gz \
             --exclude='.htaccess' \
@@ -83,4 +86,5 @@ jobs:
           DA_DOMAIN: 'webseoai.techboloy.com'
           BACKEND_ARCHIVE: '/tmp/backend_deploy.tar.gz'
           PUBLIC_ARCHIVE: '/tmp/public_deploy.tar.gz'
+          EXPECTED_COMMIT: ${{ github.sha }}
         run: python3 scripts/deploy_directadmin.py

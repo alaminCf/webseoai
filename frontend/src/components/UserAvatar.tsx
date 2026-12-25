@@ -11,10 +11,10 @@ interface UserAvatarProps {
 }
 
 const SIZE_MAP = {
-  sm: { outer: 'w-9 h-9', pad: 'p-[2.5px]', gap: 'p-[1.5px]', text: 'text-xs' },
-  md: { outer: 'w-10 h-10', pad: 'p-[3px]', gap: 'p-[2px]', text: 'text-xs' },
-  lg: { outer: 'w-12 h-12', pad: 'p-[3px]', gap: 'p-[2px]', text: 'text-sm' },
-  xl: { outer: 'w-[88px] h-[88px]', pad: 'p-[4px]', gap: 'p-[3px]', text: 'text-2xl' },
+  sm: { outer: 'w-9 h-9', pad: 'p-[3px]', gap: 'p-[1.5px]', text: 'text-xs' },
+  md: { outer: 'w-11 h-11', pad: 'p-[3.5px]', gap: 'p-[2px]', text: 'text-xs' },
+  lg: { outer: 'w-14 h-14', pad: 'p-[4px]', gap: 'p-[2.5px]', text: 'text-sm' },
+  xl: { outer: 'w-[92px] h-[92px]', pad: 'p-[5px]', gap: 'p-[3px]', text: 'text-2xl' },
 };
 
 function getProRingTheme(planId?: string | null): {
@@ -28,15 +28,15 @@ function getProRingTheme(planId?: string | null): {
     return {
       isPro: true,
       conic: 'conic-gradient(from 0deg, #2563eb, #38bdf8, #818cf8, #22d3ee, #2563eb)',
-      glow: '0 0 16px rgba(56, 189, 248, 0.55), 0 0 28px rgba(59, 130, 246, 0.35)',
+      glow: '0 0 18px rgba(56, 189, 248, 0.65), 0 0 30px rgba(59, 130, 246, 0.4)',
     };
   }
 
   if (id === 'agency_pro' || id === 'agency' || id === 'pro') {
     return {
       isPro: true,
-      conic: 'conic-gradient(from 0deg, #4285f4, #a78bfa, #38bdf8, #10b981, #4285f4)',
-      glow: '0 0 18px rgba(99, 102, 241, 0.62), 0 0 32px rgba(56, 189, 248, 0.42)',
+      conic: 'conic-gradient(from 0deg, #3b82f6, #60a5fa, #c4b5fd, #a78bfa, #3b82f6)',
+      glow: '0 0 20px rgba(96, 165, 250, 0.72), 0 0 36px rgba(167, 139, 250, 0.48)',
     };
   }
 
@@ -44,15 +44,15 @@ function getProRingTheme(planId?: string | null): {
     return {
       isPro: true,
       conic: 'conic-gradient(from 0deg, #6366f1, #c084fc, #f472b6, #38bdf8, #6366f1)',
-      glow: '0 0 20px rgba(192, 132, 252, 0.65), 0 0 34px rgba(99, 102, 241, 0.45)',
+      glow: '0 0 22px rgba(192, 132, 252, 0.75), 0 0 38px rgba(99, 102, 241, 0.5)',
     };
   }
 
   if (id === 'agency_internal') {
     return {
       isPro: true,
-      conic: 'conic-gradient(from 0deg, #4285f4, #b794f4, #38bdf8, #10b981, #4285f4)',
-      glow: '0 0 18px rgba(96, 165, 250, 0.65), 0 0 32px rgba(167, 139, 250, 0.45)',
+      conic: 'conic-gradient(from 0deg, #3b82f6, #60a5fa, #c4b5fd, #34d399, #3b82f6)',
+      glow: '0 0 20px rgba(96, 165, 250, 0.72), 0 0 36px rgba(167, 139, 250, 0.48)',
     };
   }
 
