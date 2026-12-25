@@ -358,8 +358,6 @@ export default function StandaloneAdminPortalPage() {
         </nav>
 
         <div className="p-4 border-t border-zinc-800/80 space-y-3">
-          <ThemeToggle variant="segmented" />
-
           <div className="p-2.5 rounded-xl bg-zinc-900/70 border border-zinc-800 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-xs font-extrabold text-amber-300 shrink-0">
@@ -414,6 +412,7 @@ export default function StandaloneAdminPortalPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <ThemeToggle variant="compact" />
             {pendingPaymentsCount > 0 && activeTab !== 'payments' && (
               <button
                 type="button"
