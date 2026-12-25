@@ -294,10 +294,12 @@ Route::prefix('v1')->group(function () {
                 Route::get('/overview', [KeywordIntelligenceController::class, 'overview']);
                 Route::get('/providers', [KeywordIntelligenceController::class, 'providers']);
                 Route::post('/discover', [KeywordIntelligenceController::class, 'discover'])->middleware(['org.role:editor', 'throttle:25,1']);
+                Route::post('/ai/auto-research', [KeywordIntelligenceController::class, 'aiAutoResearch'])->middleware(['org.role:editor', 'throttle:20,1']);
 
                 Route::get('/keywords', [KeywordIntelligenceController::class, 'keywords']);
                 Route::post('/keywords/bulk', [KeywordIntelligenceController::class, 'bulkKeywords'])->middleware('org.role:editor');
                 Route::get('/keywords/{keyword}', [KeywordIntelligenceController::class, 'showKeyword']);
+                Route::post('/keywords/{keyword}/ai-blueprint', [KeywordIntelligenceController::class, 'aiKeywordBlueprint'])->middleware(['throttle:30,1']);
                 Route::post('/keywords/{keyword}/serp', [KeywordIntelligenceController::class, 'inspectSerp'])->middleware('throttle:30,1');
                 Route::patch('/keywords/{keyword}', [KeywordIntelligenceController::class, 'updateKeyword'])->middleware('org.role:editor');
                 Route::delete('/keywords/{keyword}', [KeywordIntelligenceController::class, 'destroyKeyword'])->middleware('org.role:editor');

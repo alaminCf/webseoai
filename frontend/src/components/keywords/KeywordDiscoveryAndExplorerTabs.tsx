@@ -635,6 +635,7 @@ interface ExplorerTabProps {
   onNavigateToActionPlan?: () => void;
   onNavigateToContent?: () => void;
   onCheckLiveRank?: (keyword: string) => void;
+  onOpenBlueprint?: (keywordId: number, keywordLabel: string) => void;
 }
 
 export function KeywordExplorerTab({
@@ -644,6 +645,7 @@ export function KeywordExplorerTab({
   onNavigateToActionPlan,
   onNavigateToContent,
   onCheckLiveRank,
+  onOpenBlueprint,
 }: ExplorerTabProps) {
   const toast = useToast();
   const [keywords, setKeywords] = useState<KiKeyword[]>([]);
@@ -1058,6 +1060,16 @@ export function KeywordExplorerTab({
                       </td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
+                          {onOpenBlueprint && (
+                            <button
+                              onClick={() => onOpenBlueprint(kw.id, kw.keyword)}
+                              title="Open AI Ranking & Content Blueprint"
+                              className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[10px] font-bold inline-flex items-center gap-1"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              AI Brief
+                            </button>
+                          )}
                           <button
                             onClick={() => toggleSave(kw)}
                             title={kw.is_saved ? 'Remove bookmark' : 'Save keyword'}

@@ -225,6 +225,10 @@ export interface KiOverviewData {
   active_automation_workflows: KiAutomationWorkflow[];
   top_opportunities: KiKeyword[];
   provider_status: KiProviderStatus;
+  ai_engine?: {
+    mode: string;
+    label: string;
+  };
 }
 
 export const INTENT_STYLES: Record<string, { label: string; badge: string }> = {

@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\AI\AiManager;
 use App\Domain\KeywordIntelligence\Providers\KeywordProviderManager;
+use App\Domain\KeywordIntelligence\Services\AiKeywordCopilotService;
 use App\Domain\KeywordIntelligence\Services\KeywordAutomationService;
 use App\Domain\KeywordIntelligence\Services\KeywordCannibalizationService;
 use App\Domain\KeywordIntelligence\Services\KeywordClusteringService;
@@ -43,7 +45,8 @@ class KeywordIntelligenceController extends Controller
         private KeywordClusteringService $clusteringService,
         private KeywordCannibalizationService $cannibalizationService,
         private KeywordStrategistService $strategistService,
-        private KeywordAutomationService $automationService
+        private KeywordAutomationService $automationService,
+        private AiKeywordCopilotService $aiCopilotService
     ) {
     }
 
@@ -109,6 +112,8 @@ class KeywordIntelligenceController extends Controller
             ->groupBy('search_intent')
             ->pluck('total', 'intent');
 
+        $aiProbe = new AiManager(null, $website->organization, $website, $request->user()?->id);
+
         return $this->success([
             'metrics' => [
                 'total_researched_keywords' => $totalResearched,
@@ -134,6 +139,10 @@ class KeywordIntelligenceController extends Controller
             'active_automation_workflows' => $activeWorkflows,
             'top_opportunities' => $topOpportunities,
             'provider_status' => $this->providerManager->getProviderStatus($website),
+            'ai_engine' => [
+                'mode' => $aiProbe->isDeterministicFallback() ? 'studio_grounded' : 'live_llm',
+                'label' => $aiProbe->isDeterministicFallback() ? 'AI Keyword Engine' : 'Live Gemini / LLM AI',
+            ],
         ]);
     }
 
@@ -1090,6 +1099,57 @@ class KeywordIntelligenceController extends Controller
             ->get();
 
         return $this->success($alerts);
+    }
+
+    /**
+     * Autonomous 1-Click AI Keyword Research & Semantic Expansion Engine.
+     */
+    public function aiAutoResearch(Request $request, Website $website): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+        $this->requireMinimumRole($request, OrganizationMember::ROLE_EDITOR);
+
+        $validated = $request->validate([
+            'preset' => ['nullable', 'string', Rule::in(array_keys(AiKeywordCopilotService::PRESETS))],
+            'prompt' => ['nullable', 'string', 'max:400'],
+            'country' => ['nullable', 'string', 'max:10'],
+            'language' => ['nullable', 'string', 'max:10'],
+            'auto_cluster' => ['nullable', 'boolean'],
+            'skip_external_http' => ['nullable', 'boolean'],
+        ]);
+
+        $result = $this->aiCopilotService->autoResearch($website, $validated, $request->user()?->id);
+
+        AuditLog::record(
+            $website->organization_id,
+            $request->user()?->id,
+            'keyword_intelligence.ai_auto_research',
+            $website,
+            null,
+            [
+                'website_id' => $website->id,
+                'domain' => $website->domain,
+                'preset' => $result['preset'],
+                'discovered_count' => $result['discovered_count'],
+                'clusters_created' => $result['clusters_created'],
+            ],
+            $request
+        );
+
+        return $this->success($result, null, 201);
+    }
+
+    /**
+     * Generate an AI Ranking & Content Blueprint for a specific researched keyword.
+     */
+    public function aiKeywordBlueprint(Request $request, Website $website, KiKeyword $keyword): JsonResponse
+    {
+        $this->authorizeWebsite($request, $website);
+        $this->ensureBelongsToWebsite($keyword->website_id, $website->id);
+
+        $result = $this->aiCopilotService->generateKeywordBlueprint($website, $keyword, $request->user()?->id);
+
+        return $this->success($result);
     }
 
     public function markAlertRead(Request $request, Website $website, KiAlert $alert): JsonResponse

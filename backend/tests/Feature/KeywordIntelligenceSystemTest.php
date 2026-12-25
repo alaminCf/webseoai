@@ -596,4 +596,59 @@ class KeywordIntelligenceSystemTest extends TestCase
             ->getJson("/api/v1/websites/{$this->website->id}/keyword-intelligence/overview")
             ->assertStatus(403);
     }
+
+    public function test_ai_copilot_auto_research_and_per_keyword_ranking_blueprint(): void
+    {
+        // 1. Run 1-click AI Auto-Research with buyer_intent preset
+        $res = $this->actingAs($this->user)
+            ->withHeaders($this->authHeaders())
+            ->postJson("/api/v1/websites/{$this->website->id}/keyword-intelligence/ai/auto-research", [
+                'preset' => 'buyer_intent',
+                'prompt' => 'home nursing care dhaka',
+                'country' => 'BD',
+                'language' => 'en',
+                'auto_cluster' => true,
+                'skip_external_http' => true,
+            ]);
+
+        $res->assertCreated()
+            ->assertJsonPath('data.preset', 'buyer_intent')
+            ->assertJsonPath('data.country', 'BD');
+
+        $picks = $res->json('data.top_ai_picks');
+        $this->assertNotEmpty($picks);
+        $this->assertGreaterThan(0, (int) $res->json('data.discovered_count'));
+        $this->assertGreaterThan(0, (int) $res->json('data.clusters_created'));
+
+        // Never fabricates search volume when no volume provider is connected
+        foreach ($picks as $pick) {
+            $this->assertNull($pick['search_volume']);
+            $this->assertContains($pick['funnel_stage'], ['BOFU', 'MOFU', 'TOFU']);
+            $this->assertNotEmpty($pick['ai_rationale']);
+        }
+
+        // 2. Generate AI Ranking & Content Blueprint for the top discovered keyword
+        $firstId = $picks[0]['id'];
+        $bpRes = $this->actingAs($this->user)
+            ->withHeaders($this->authHeaders())
+            ->postJson("/api/v1/websites/{$this->website->id}/keyword-intelligence/keywords/{$firstId}/ai-blueprint");
+
+        $bpRes->assertOk()
+            ->assertJsonStructure([
+                'data' => [
+                    'ai_engine',
+                    'keyword' => ['id', 'keyword', 'search_intent', 'opportunity_score'],
+                    'blueprint' => [
+                        'funnel_stage',
+                        'recommended_page_type',
+                        'seo_title',
+                        'meta_description',
+                        'target_slug',
+                        'h2_outline',
+                        'semantic_entities',
+                        'must_answer_questions',
+                    ],
+                ],
+            ]);
+    }
 }
